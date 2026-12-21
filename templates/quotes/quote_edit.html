@@ -6,7 +6,7 @@
 {% block content %}
 <div class="max-w-5xl mx-auto space-y-6"
      x-data="{
-       customers: {{ customers_data_json|default:'[]'|safe }},
+       customers: {{ customers_data_json|default:'[]' }},
        selectedId: '{{ quote.customer_id }}',
        selectedCustomer: {
          id: '{{ quote.customer.id }}',
@@ -21,8 +21,8 @@
        status: '{{ quote.status }}',
        notes: '{{ quote.notes|escapejs }}',
        vatRate: parseFloat('{{ quote.vat_rate|default:0.00 }}') || 0.0,
-       items: {{ items_json|safe }},
-       paymentSchedule: {{ payment_schedule_json|safe }},
+       items: {{ items_json }},
+       paymentSchedule: {{ payment_schedule_json }},
        addItem() {
          this.items.push({ description: '', quantity: '1.00', unit_price: '' });
        },

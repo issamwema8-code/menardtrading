@@ -77,6 +77,7 @@ from apps.webhooks.views import BrevoInboundWebhookView
 from apps.accounts.views import (
     LoginView,
     LogoutView,
+    SessionActivityView,
     TwoFactorVerifyView,
     ResendOTPView,
     AccountSecuritySettingsView,
@@ -108,6 +109,7 @@ urlpatterns = [
     # Authentication & Two-Factor Verification
     path('login/', LoginView.as_view(), name='login'),
     path('logout/', LogoutView.as_view(), name='logout'),
+    path('account/session-activity/', SessionActivityView.as_view(), name='session_activity'),
     path('verify-2fa/', TwoFactorVerifyView.as_view(), name='verify_2fa'),
     path('verify-2fa/resend/', ResendOTPView.as_view(), name='resend_2fa_otp'),
     path('account/security/', AccountSecuritySettingsView.as_view(), name='account_security'),

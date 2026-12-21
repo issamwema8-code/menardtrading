@@ -49,6 +49,8 @@ USE_X_FORWARDED_PORT = True
 CSRF_COOKIE_HTTPONLY = False  # Allows frontend JavaScript / HTMX to read csrftoken cookie safely
 CSRF_COOKIE_SAMESITE = 'Lax'
 SESSION_COOKIE_SAMESITE = 'Lax'
+SESSION_COOKIE_AGE = 11 * 60
+SESSION_SAVE_EVERY_REQUEST = True
 CSRF_COOKIE_SECURE = config('CSRF_COOKIE_SECURE', default=not DEBUG, cast=bool)
 SESSION_COOKIE_SECURE = config('SESSION_COOKIE_SECURE', default=not DEBUG, cast=bool)
 

@@ -172,6 +172,13 @@ class DocumentDesignSystemTestCase(TestCase):
         self.assertContains(response, 'Heavy Machinery Transport')
         self.assertContains(response, 'MENARD TRADING CC')
 
+    def test_quote_edit_serialized_state_is_escaped_in_html_attributes(self):
+        response = self.client.get(reverse('update_quotation', kwargs={'pk': self.quote.pk}))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '&quot;description&quot;')
+        self.assertContains(response, '&quot;percentage&quot;')
+
     def test_quotations_list_loads_with_payment_account_metrics(self):
         response = self.client.get(reverse('quotes_list'))
 

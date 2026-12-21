@@ -773,5 +773,185 @@
     </div>
   </footer>
 
+  {% if user.is_authenticated %}
+  <div id="session-timeout-modal" hidden class="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+       role="dialog" aria-modal="true" aria-labelledby="session-timeout-title" aria-hidden="true">
+    <div class="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+      <div class="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+        <svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+        </svg>
+      </div>
+      <h2 id="session-timeout-title" class="text-lg font-bold text-slate-900">Are you still there?</h2>
+      <p class="mt-2 text-sm leading-relaxed text-slate-600">
+        You have been inactive for 10 minutes and will be signed out in:
+      </p>
+      <div class="my-5 flex items-baseline justify-center gap-2 rounded-xl bg-slate-50 py-4">
+        <span id="session-timeout-countdown" class="font-mono text-4xl font-black text-amber-700" aria-live="assertive">60</span>
+        <span class="text-sm font-semibold text-slate-500">seconds</span>
+      </div>
+      <button id="keep-session-button" type="button" class="btn-primary w-full justify-center">
+        Keep me in
+      </button>
+    </div>
+  </div>
+  <form id="idle-session-logout-form" action="{% url 'logout' %}" method="post" hidden>
+    {% csrf_token %}
+  </form>
+  <script>
+    (() => {
+      const idleTimeoutMs = 10 * 60 * 1000;
+      const warningDurationMs = 60 * 1000;
+      const heartbeatIntervalMs = 4 * 60 * 1000;
+      const activityStorageKey = 'menard-session-activity-{{ user.pk }}';
+      const warningModal = document.getElementById('session-timeout-modal');
+      const countdownElement = document.getElementById('session-timeout-countdown');
+      const keepSessionButton = document.getElementById('keep-session-button');
+      const logoutForm = document.getElementById('idle-session-logout-form');
+      const csrfToken = getCsrfToken();
+      const loginUrl = "{% url 'login' %}";
+      let lastActivity = Date.now();
+      let lastBroadcast = 0;
+      let warningDeadline = null;
+      let idleTimer = null;
+      let countdownTimer = null;
+
+      try {
+        const sharedActivity = Number(localStorage.getItem(activityStorageKey));
+        if (Number.isFinite(sharedActivity) && Date.now() - sharedActivity < idleTimeoutMs) {
+          lastActivity = Math.max(lastActivity, sharedActivity);
+        }
+        localStorage.setItem(activityStorageKey, String(lastActivity));
+      } catch (error) {
+        console.warn('Could not synchronize activity across tabs.', error);
+      }
+
+      function hideWarning() {
+        warningDeadline = null;
+        if (countdownTimer !== null) {
+          clearTimeout(countdownTimer);
+          countdownTimer = null;
+        }
+        warningModal.hidden = true;
+        warningModal.setAttribute('aria-hidden', 'true');
+      }
+
+      function scheduleIdleCheck() {
+        if (idleTimer !== null) clearTimeout(idleTimer);
+        const remaining = idleTimeoutMs - (Date.now() - lastActivity);
+        if (remaining <= 0) {
+          showWarning();
+        } else {
+          idleTimer = setTimeout(showWarning, remaining);
+        }
+      }
+
+      function showWarning() {
+        if (warningDeadline !== null) return;
+        warningDeadline = Date.now() + warningDurationMs;
+        warningModal.hidden = false;
+        warningModal.setAttribute('aria-hidden', 'false');
+        keepSessionButton.focus();
+        updateCountdown();
+      }
+
+      function updateCountdown() {
+        const secondsRemaining = Math.max(0, Math.ceil((warningDeadline - Date.now()) / 1000));
+        countdownElement.textContent = String(secondsRemaining);
+        if (secondsRemaining === 0) {
+          logoutForm.submit();
+          return;
+        }
+        countdownTimer = setTimeout(updateCountdown, 1000);
+      }
+
+      function broadcastActivity() {
+        const now = Date.now();
+        if (now - lastBroadcast < 5000) return;
+        lastBroadcast = now;
+        try {
+          localStorage.setItem(activityStorageKey, String(now));
+        } catch (error) {
+          console.warn('Could not synchronize activity across tabs.', error);
+        }
+      }
+
+      function recordActivity() {
+        if (warningDeadline !== null) return;
+        lastActivity = Date.now();
+        broadcastActivity();
+        scheduleIdleCheck();
+      }
+
+      function synchronizeActivity(value) {
+        const sharedActivity = Number(value);
+        if (!Number.isFinite(sharedActivity) || sharedActivity <= lastActivity) return;
+        lastActivity = sharedActivity;
+        if (warningDeadline !== null) hideWarning();
+        scheduleIdleCheck();
+      }
+
+      async function refreshSession() {
+        try {
+          const response = await fetch("{% url 'session_activity' %}", {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: {
+              'X-CSRFToken': csrfToken,
+              'X-Requested-With': 'XMLHttpRequest'
+            }
+          });
+          if (response.status === 401 || response.redirected) {
+            window.location.assign(loginUrl);
+          } else if (!response.ok) {
+            console.error('Session refresh failed with status', response.status);
+          }
+        } catch (error) {
+          console.warn('Could not refresh the active session.', error);
+        }
+      }
+
+      function keepSession() {
+        hideWarning();
+        lastActivity = Date.now();
+        lastBroadcast = 0;
+        broadcastActivity();
+        scheduleIdleCheck();
+        refreshSession();
+      }
+
+      ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'input'].forEach((eventName) => {
+        window.addEventListener(eventName, recordActivity, { passive: true });
+      });
+      keepSessionButton.addEventListener('click', keepSession);
+      window.addEventListener('storage', (event) => {
+        if (event.key === activityStorageKey) synchronizeActivity(event.newValue);
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        try {
+          synchronizeActivity(localStorage.getItem(activityStorageKey));
+        } catch (error) {
+          console.warn('Could not read shared activity across tabs.', error);
+        }
+        if (warningDeadline !== null) {
+          if (countdownTimer !== null) clearTimeout(countdownTimer);
+          updateCountdown();
+        } else {
+          scheduleIdleCheck();
+        }
+      });
+
+      scheduleIdleCheck();
+      setInterval(() => {
+        if (warningDeadline === null && Date.now() - lastActivity < idleTimeoutMs) {
+          refreshSession();
+        }
+      }, heartbeatIntervalMs);
+    })();
+  </script>
+  {% endif %}
+
 </body>
 </html>

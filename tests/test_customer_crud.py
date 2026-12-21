@@ -85,6 +85,9 @@ class CustomerCRUDTests(TestCase):
         self.assertContains(res, 'Alpha Logistics')
         self.assertContains(res, 'Beta Freight')
         self.assertNotContains(res, 'Archived Ltd')
+        self.assertContains(res, 'x-data="clientManager"')
+        self.assertContains(res, "window.Alpine.data('clientManager'")
+        self.assertContains(res, "document.addEventListener('alpine:init'")
 
         # JSON AJAX List with Query Filter
         json_res = self.client.get(f"{reverse('customers_list')}?q=Alpha&format=json", HTTP_X_REQUESTED_WITH='XMLHttpRequest')

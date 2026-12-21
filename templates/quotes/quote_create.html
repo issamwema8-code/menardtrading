@@ -6,8 +6,8 @@
 {% block content %}
 <div class="max-w-5xl mx-auto space-y-6"
      x-data="{
-       customers: {{ customers_data_json|default:'[]'|safe }},
-       paymentTerms: {{ payment_terms_json|default:'[]'|safe }},
+       customers: {{ customers_data_json|default:'[]' }},
+       paymentTerms: {{ payment_terms_json|default:'[]' }},
        selectedId: '',
        selectedCustomer: null,
        dropdownOpen: false,
