@@ -7,6 +7,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 import datetime
 from pypdf import PdfReader
+import pdfplumber
 
 from apps.customers.models import Customer
 from apps.orders.models import PurchaseOrder, OrderCommunication
@@ -194,6 +195,27 @@ class DocumentDesignSystemTestCase(TestCase):
         self.assertTrue(response.content.startswith(b'%PDF-'))
         self.assertGreater(len(response.content), 1000)
 
+    def _assert_quotation_footer_at_page_bottom(self, pdf_bytes):
+        with pdfplumber.open(BytesIO(pdf_bytes)) as document:
+            for page in document.pages:
+                footer_words = [
+                    word for word in page.extract_words()
+                    if word['text'] == 'Developed'
+                ]
+                self.assertTrue(footer_words, 'The branded footer should appear on every page.')
+                self.assertGreater(
+                    footer_words[0]['top'],
+                    page.height - 60,
+                    'The branded footer should be positioned at the bottom of every page.'
+                )
+
+    def test_single_page_quotation_footer_stays_at_page_bottom(self):
+        pdf_bytes = generate_quotation_pdf(self.quote)
+        reader = PdfReader(BytesIO(pdf_bytes))
+
+        self.assertEqual(len(reader.pages), 1)
+        self._assert_quotation_footer_at_page_bottom(pdf_bytes)
+
     def test_long_quotation_pdf_keeps_totals_after_all_line_items(self):
         """Long quotations should paginate without drawing totals over the item table."""
         for index in range(30):
@@ -225,6 +247,8 @@ class DocumentDesignSystemTestCase(TestCase):
                 page_text[totals_page].index('Long quotation line item 30'),
                 page_text[totals_page].index('TRANSPORT TERMS & SCOPE')
             )
+
+        self._assert_quotation_footer_at_page_bottom(pdf_bytes)
 
     def test_receipt_preview_view(self):
         """Test the canonical Payment Receipt preview view."""
