@@ -213,56 +213,107 @@ The expected final status is:
 
 ## 11. Deploy GitHub `main` to Production
 
-Once the server is ready to receive the current GitHub version, connect through CyberPanel SSH and work from the deployment directory:
+The production checkout is `/home/menardtrading.com/public_html/menardtrading`, and its systemd service is `menardtrading-django.service`. Do not assume the server's `main` branch tracks `origin/main`: older deployments may still track `origin/server-backup-2026-09-15`.
+
+Start with this read-only preflight:
 
 ```bash
-cd /home/menardtrading.com/public_html/menardtrading/
-source venv/bin/activate
+cd /home/menardtrading.com/public_html/menardtrading
+git status --short --branch
+git remote -v
 git fetch origin main
-git log --oneline -1 origin/main
-git status --short
+git log --oneline --decorate -5 HEAD
+git log --oneline --decorate -5 origin/main
+git rev-list --left-right --count HEAD...origin/main
+git diff --name-only
+git diff --cached --name-only
+git ls-files --others --exclude-standard
 ```
 
-Confirm that the server `.env` exists before updating code:
+The two numbers from `git rev-list` mean `<commits only on server> <commits only on GitHub main>`. Continue with a fast-forward deployment only when the first number is `0`. If it is non-zero, or if tracked files appear in either `git diff` command, stop and reconcile those changes first. Do not use `git reset --hard` or `git clean` to get past the check.
+
+Run guarded deployment commands in a subshell if using an interactive root shell. A bare `exit 1` can close the root login session; it does not fix a Git problem. If any check fails, stop and inspect the output before proceeding.
+
+Untracked files are not included in `git diff`. Review each path from `git ls-files --others --exclude-standard`. Back up production-only files outside the checkout. Before pulling, check that GitHub has not added files at the same paths; for example, for local account migrations:
 
 ```bash
-test -f .env && echo ".env exists" || echo "WARNING: .env is missing"
+git ls-tree -r --name-only origin/main -- apps/accounts/migrations/
+git diff --name-only HEAD..origin/main -- apps/accounts/migrations/
 ```
 
-If the worktree is clean, update tracked source files without deleting ignored production data:
+If an untracked local migration path also exists in `origin/main`, stop and reconcile it; do not overwrite or delete either migration. If there is no collision, preserve a copy of the local migration directory outside the web root before updating:
 
 ```bash
-git reset --hard origin/main
+BACKUP_DIR="/home/menardtrading.com/backups/menardtrading-deploy-$(date +%Y%m%d-%H%M%S)"
+umask 077
+mkdir -p "$BACKUP_DIR"
+cp -a apps/accounts/migrations "$BACKUP_DIR/accounts-migrations"
 ```
 
-Do not run `git clean -fd` on the production server. That could remove ignored files such as uploaded media or local deployment data.
+If the checkout uses SQLite, back up the database before migrations. Keep the backup outside `public_html`:
+
+```bash
+mkdir -p /home/menardtrading.com/backups
+chmod 700 /home/menardtrading.com/backups
+DB_BACKUP="/home/menardtrading.com/backups/menardtrading-db-$(date +%Y%m%d-%H%M%S).sqlite3"
+venv/bin/python -c 'import sqlite3,sys; src=sqlite3.connect("db.sqlite3"); dst=sqlite3.connect(sys.argv[1]); src.backup(dst); dst.close(); src.close()' "$DB_BACKUP"
+chmod 600 "$DB_BACKUP"
+echo "Database backup saved to $DB_BACKUP"
+```
+
+Confirm `.env` exists, then fast-forward explicitly from GitHub `main`. `--ff-only` prevents an accidental merge commit when branches have diverged. Do not continue if the `.env` check prints the stop message:
+
+```bash
+if [ -f .env ]; then
+  echo ".env exists"
+else
+  echo "STOP: .env is missing; do not deploy."
+fi
+
+# Run these only after confirming .env exists and the preflight allows a fast-forward.
+git pull --ff-only origin main
+git branch --set-upstream-to=origin/main main
+git status --short --branch
+git log -1 --oneline --decorate
+```
+
+Afterward, expected local-only files (such as the preserved account migrations) may still appear as `??` in `git status`; keep them. Do not run `git clean -fd` on the production server. It could remove uploads, local deployment data, or migrations.
 
 The production `.env` is intentionally not stored in GitHub. It remains on the server while the tracked application code is updated.
 
 ## 12. Apply Production Migrations
 
-After deploying the code, apply database migrations before restarting the application:
+After the fast-forward and database backup, activate the production virtual environment and apply migrations. Review the migration plan if unexpected migrations are proposed:
 
 ```bash
+source venv/bin/activate
+python manage.py migrate --plan
 python manage.py migrate
 python manage.py check
+python manage.py collectstatic --noinput
 ```
 
 Verify the reference-number and outgoing-PO migrations:
 
 ```bash
-python manage.py showmigrations quotes billing orders
+python manage.py showmigrations accounts quotes billing orders
 ```
 
-The following migrations must show `[X]`:
+Confirm that the relevant applied migrations show `[X]`, including the current quotation/payment features:
 
 ```text
+accounts.0009_alter_companysettings_accounts_email_and_more
+accounts.0010_alter_companysettings_accounts_email_and_more
 quotes.0003_quotation_reference_number
+quotes.0005_quotation_payment_schedule
 billing.0003_invoice_reference_number
+billing.0005_paymentreceipt_allocation_based_and_more
 orders.0007_purchaseorder_accepted_at_purchaseorder_cancelled_at_and_more
 orders.0008_purchaseorder_job
 orders.0009_purchaseorder_supporting_attachment
 ```
+
+The two `accounts` migrations may be server-local and untracked. Preserve them as described in Section 11; do not remove them just to make `git status` clean.
 
 `makemigrations` reporting `No changes detected` does not apply migrations. Use `migrate` to create missing database columns.
 
@@ -297,14 +348,12 @@ The expected authentication result is `OK`.
 
 ## 14. Restart the Systemd Django Service
 
-After updating code and migrations, restart the service:
+Ensure Menard's Gunicorn executable is executable, then restart the Menard Trading service (not another Django service on the server):
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl reset-failed menardtrading-django.service
-sudo systemctl enable menardtrading-django.service
-sudo systemctl restart menardtrading-django.service
-sudo systemctl status menardtrading-django.service --no-pager
+chmod +x /home/menardtrading.com/public_html/menardtrading/venv/bin/gunicorn
+systemctl restart menardtrading-django.service
+systemctl status menardtrading-django.service --no-pager
 ```
 
 The expected status is:
@@ -365,18 +414,16 @@ sudo journalctl -u menardtrading-django.service -n 50 --no-pager
 
 ## 16. Final Production Verification
 
-Confirm the deployed commit and clean tracked state:
+Confirm the deployed commit matches GitHub `main`. Untracked production-only migrations may remain listed; do not delete them:
 
 ```bash
 git status --short --branch
 git log -1 --oneline --decorate
+git rev-parse --short HEAD
+git rev-parse --short origin/main
 ```
 
-The deployed commit for the reference-number and IMAP changes is:
-
-```text
-49dcbb7 Add document references and fix IMAP sync
-```
+The two short hashes should match after a successful deployment. Review any tracked modifications before considering the deployment complete.
 
 Then test the public site and the application workflows:
 
@@ -417,23 +464,3 @@ git log --oneline --decorate --all -10
 git check-ignore -v path/to/file
 git ls-files | grep -E '(^|/)(venv|media|staticfiles)/|\.env$|menardprod\.zip'
 ```
-
-
-# 1. Navigate to the project directory & activate venv
-cd /home/menardtrading.com/public_html/menardtrading/
-source venv/bin/activate
-
-# 2. Fetch and pull the latest code from GitHub
-git fetch origin main
-git pull origin main
-
-# 3. Apply database migrations (payment terms snapshot, email delivery logs)
-python manage.py migrate
-
-# 4. Collect static files
-python manage.py collectstatic --noinput
-
-# 5. Restart application process / web server
-touch /home/menardtrading.com/public_html/menardtrading/menard_core/wsgi.py
-
-chmod +x /home/menardtrading.com/public_html/menardtrading/venv/bin/gunicorn

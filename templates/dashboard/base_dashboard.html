@@ -56,6 +56,9 @@
     [x-cloak] {
       display: none !important;
     }
+    [hidden] {
+      display: none !important;
+    }
     html {
       font-size: 75% !important;
       font-family: 'Inter', sans-serif;
@@ -815,6 +818,8 @@
       let warningDeadline = null;
       let idleTimer = null;
       let countdownTimer = null;
+      let logoutSubmitted = false;
+      let previouslyFocusedElement = null;
 
       try {
         const sharedActivity = Number(localStorage.getItem(activityStorageKey));
@@ -829,9 +834,16 @@
       function hideWarning() {
         warningDeadline = null;
         if (countdownTimer !== null) {
-          clearTimeout(countdownTimer);
+          clearInterval(countdownTimer);
           countdownTimer = null;
         }
+        if (document.activeElement === keepSessionButton) {
+          keepSessionButton.blur();
+        }
+        if (previouslyFocusedElement && document.contains(previouslyFocusedElement)) {
+          previouslyFocusedElement.focus();
+        }
+        previouslyFocusedElement = null;
         warningModal.hidden = true;
         warningModal.setAttribute('aria-hidden', 'true');
       }
@@ -849,20 +861,23 @@
       function showWarning() {
         if (warningDeadline !== null) return;
         warningDeadline = Date.now() + warningDurationMs;
+        previouslyFocusedElement = document.activeElement;
         warningModal.hidden = false;
         warningModal.setAttribute('aria-hidden', 'false');
         keepSessionButton.focus();
         updateCountdown();
+        countdownTimer = setInterval(updateCountdown, 1000);
       }
 
       function updateCountdown() {
         const secondsRemaining = Math.max(0, Math.ceil((warningDeadline - Date.now()) / 1000));
         countdownElement.textContent = String(secondsRemaining);
         if (secondsRemaining === 0) {
+          if (logoutSubmitted) return;
+          logoutSubmitted = true;
+          clearInterval(countdownTimer);
           logoutForm.submit();
-          return;
         }
-        countdownTimer = setTimeout(updateCountdown, 1000);
       }
 
       function broadcastActivity() {
@@ -936,8 +951,12 @@
           console.warn('Could not read shared activity across tabs.', error);
         }
         if (warningDeadline !== null) {
-          if (countdownTimer !== null) clearTimeout(countdownTimer);
+          if (countdownTimer !== null) clearInterval(countdownTimer);
+          countdownTimer = null;
           updateCountdown();
+          if (warningDeadline !== null && !logoutSubmitted) {
+            countdownTimer = setInterval(updateCountdown, 1000);
+          }
         } else {
           scheduleIdleCheck();
         }

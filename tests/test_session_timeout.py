@@ -23,6 +23,8 @@ class SessionInactivityTimeoutTests(TestCase):
         self.assertContains(response, 'Keep me in')
         self.assertContains(response, '10 * 60 * 1000')
         self.assertContains(response, '60 * 1000')
+        self.assertContains(response, '[hidden]')
+        self.assertContains(response, 'setInterval(updateCountdown, 1000)')
 
     def test_session_activity_endpoint_refreshes_authenticated_session(self):
         response = self.client.post(reverse('session_activity'))
