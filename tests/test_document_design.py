@@ -1,10 +1,12 @@
 from decimal import Decimal
+from io import BytesIO
 from django.test import TestCase, Client
 from django.urls import reverse
 from django.contrib.auth import get_user_model
 from django.template.loader import render_to_string
 from django.utils import timezone
 import datetime
+from pypdf import PdfReader
 
 from apps.customers.models import Customer
 from apps.orders.models import PurchaseOrder, OrderCommunication
@@ -170,6 +172,12 @@ class DocumentDesignSystemTestCase(TestCase):
         self.assertContains(response, 'Heavy Machinery Transport')
         self.assertContains(response, 'MENARD TRADING CC')
 
+    def test_quotations_list_loads_with_payment_account_metrics(self):
+        response = self.client.get(reverse('quotes_list'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.quote.quote_number)
+
     def test_quotation_pdf_download(self):
         """Test downloading the canonical Quotation PDF."""
         url = reverse('quote_pdf_download', kwargs={'pk': self.quote.id})
@@ -178,6 +186,38 @@ class DocumentDesignSystemTestCase(TestCase):
         self.assertEqual(response['Content-Type'], 'application/pdf')
         self.assertTrue(response.content.startswith(b'%PDF-'))
         self.assertGreater(len(response.content), 1000)
+
+    def test_long_quotation_pdf_keeps_totals_after_all_line_items(self):
+        """Long quotations should paginate without drawing totals over the item table."""
+        for index in range(30):
+            QuoteLineItem.objects.create(
+                quote=self.quote,
+                item_type='FREIGHT',
+                description=f'Long quotation line item {index + 1:02d}',
+                quantity=Decimal('1.00'),
+                unit_price=Decimal('100.00'),
+                total_price=Decimal('100.00')
+            )
+
+        pdf_bytes = generate_quotation_pdf(self.quote)
+        reader = PdfReader(BytesIO(pdf_bytes))
+        page_text = [page.extract_text() or '' for page in reader.pages]
+
+        self.assertGreater(len(reader.pages), 1)
+        last_item_page = next(
+            index for index, text in enumerate(page_text)
+            if 'Long quotation line item 30' in text
+        )
+        totals_page = next(
+            index for index, text in enumerate(page_text)
+            if 'TRANSPORT TERMS & SCOPE' in text
+        )
+        self.assertGreaterEqual(totals_page, last_item_page)
+        if totals_page == last_item_page:
+            self.assertLess(
+                page_text[totals_page].index('Long quotation line item 30'),
+                page_text[totals_page].index('TRANSPORT TERMS & SCOPE')
+            )
 
     def test_receipt_preview_view(self):
         """Test the canonical Payment Receipt preview view."""
@@ -524,6 +564,9 @@ class DocumentDesignSystemTestCase(TestCase):
         Verify that recording a partial payment against an invoice calculates exact remaining balance,
         sets status to PARTIALLY_PAID, and does not falsely claim the invoice is fully settled.
         """
+        self.invoice.status = Invoice.Status.CANCELLED
+        self.invoice.save(update_fields=['status'])
+
         # Create an invoice billed at N$ 3,000.00
         inv = Invoice.objects.create(
             customer=self.customer,

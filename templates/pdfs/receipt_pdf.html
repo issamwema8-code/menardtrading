@@ -200,11 +200,11 @@
       line-height: 1.45;
     }
     .doc-bottom-section {
-      margin-top: 25px;
+      margin-top: 20px;
     }
     .doc-footer {
-      margin-top: 20px;
-      padding-top: 10px;
+      margin-top: 16px;
+      padding-top: 8px;
       border-top: 1px solid #e2e8f0;
       text-align: center;
       font-size: 7.5pt;
@@ -278,7 +278,9 @@
           </tr>
           <tr>
             <td class="meta-card-label">INVOICE #</td>
-            <td class="meta-card-value font-mono">{{ receipt.invoice.invoice_number }}</td>
+            <td class="meta-card-value font-mono">
+              {% for allocation in receipt.allocations.all %}{{ allocation.invoice.invoice_number }}{% if not forloop.last %}, {% endif %}{% empty %}{% if receipt.allocation_based and receipt.credit_lot %}Client credit account{% else %}{{ receipt.invoice.invoice_number|default:"Client account" }}{% endif %}{% endfor %}
+            </td>
           </tr>
         </table>
       </td>
@@ -290,6 +292,11 @@
     <div class="amount-banner-label">Total Amount Paid &amp; Credited</div>
     <div class="amount-banner-value">N$ {{ receipt.amount_paid|money }}</div>
   </div>
+  {% if receipt.is_reversed %}
+  <div style="background-color: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 8px 10px; margin-bottom: 12px; font-size: 9pt; font-weight: bold;">
+    PAYMENT REVERSED on {{ receipt.reversed_at|date:"d M Y H:i" }} — {{ receipt.reversal_reason }}
+  </div>
+  {% endif %}
 
   <!-- Invoice Settlement & Allocation Table -->
   <table class="items-table">
@@ -303,15 +310,32 @@
       </tr>
     </thead>
     <tbody>
+      {% if receipt.allocations.all %}
+      {% for allocation in receipt.allocations.all %}
+      <tr>
+        <td class="font-mono" style="font-weight: bold; color: #0f172a;">{{ allocation.invoice.invoice_number }}</td>
+        <td>{{ allocation.invoice.issue_date|date:"d M Y" }}</td>
+        <td class="text-right font-mono">N$ {{ allocation.invoice.total_amount|money }}</td>
+        <td class="text-right font-mono" style="font-weight: bold; color: #16a34a;">N$ {{ allocation.amount|money }}</td>
+        <td class="text-right font-mono">N$ {{ allocation.invoice.balance_due|money }}</td>
+      </tr>
+      {% endfor %}
+      {% elif receipt.invoice and not receipt.allocation_based %}
       <tr>
         <td class="font-mono" style="font-weight: bold; color: #0f172a;">{{ receipt.invoice.invoice_number }}</td>
         <td>{{ receipt.invoice.issue_date|date:"d M Y" }}</td>
         <td class="text-right font-mono">N$ {{ receipt.invoice.total_amount|money }}</td>
         <td class="text-right font-mono" style="font-weight: bold; color: #16a34a;">N$ {{ receipt.amount_paid|money }}</td>
-        <td class="text-right font-mono" style="font-weight: bold; {% if receipt.invoice.balance_due > 0 %}color: #dc2626;{% else %}color: #16a34a;{% endif %}">
-          N$ {{ receipt.invoice.balance_due|money }}
-        </td>
+        <td class="text-right font-mono">N$ {{ receipt.invoice.balance_due|money }}</td>
       </tr>
+      {% endif %}
+      {% if receipt.credit_lot %}
+      <tr>
+        <td colspan="3" style="font-weight: bold; color: #0369a1;">Overpayment retained in client credit account</td>
+        <td class="text-right font-mono" style="font-weight: bold; color: #0369a1;">N$ {{ receipt.credit_lot.original_amount|money }}</td>
+        <td class="text-right font-mono">Available: N$ {{ receipt.credit_lot.remaining_amount|money }}</td>
+      </tr>
+      {% endif %}
     </tbody>
   </table>
   </div> <!-- end .doc-content-body -->
@@ -320,11 +344,20 @@
   <div id="doc_bottom_section" class="doc-bottom-section">
     <div class="notes-box">
       <strong style="color: #0f172a; text-transform: uppercase; font-size: 8pt; display: block; margin-bottom: 4px;">Official Payment Confirmation:</strong>
-      Thank you for your payment. This document confirms that the amount of <strong>N$ {{ receipt.amount_paid|money }}</strong> was successfully received and credited against Tax Invoice <strong>#{{ receipt.invoice.invoice_number }}</strong>.
-      {% if receipt.invoice.balance_due == 0 %}
-      <br><span style="color: #16a34a; font-weight: bold;">This invoice has been fully settled in our accounts ledger.</span>
+      {% if receipt.is_reversed %}
+      This receipt has been reversed and is no longer valid. Reason: <strong>{{ receipt.reversal_reason }}</strong>
       {% else %}
-      <br><span style="color: #b45309; font-weight: bold;">The remaining balance due on this invoice is N$ {{ receipt.invoice.balance_due|money }}.</span>
+      Thank you for your payment. This document confirms that <strong>N$ {{ receipt.amount_paid|money }}</strong> was received and distributed oldest-invoice-first across the invoices shown above.
+      {% if receipt.credit_lot %}
+      <br><span style="color: #0369a1; font-weight: bold;">N$ {{ receipt.credit_lot.original_amount|money }} was added to the client credit account.</span>
+      {% endif %}
+      {% if receipt.allocations.count == 1 and not receipt.credit_lot and receipt.invoice %}
+        {% if receipt.invoice.balance_due == 0 %}
+        <br><span style="color: #16a34a; font-weight: bold;">This invoice has been fully settled in our accounts ledger.</span>
+        {% else %}
+        <br><span style="color: #b45309; font-weight: bold;">The remaining balance due on this invoice is N$ {{ receipt.invoice.balance_due|money }}.</span>
+        {% endif %}
+      {% endif %}
       {% endif %}
     </div>
 

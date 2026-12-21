@@ -26,7 +26,7 @@ def get_dashboard_metrics(user=None):
         status=Invoice.Status.CANCELLED
     ).aggregate(total=Sum('balance_due'))['total'] or Decimal('0.00') if (user is None or has_permission(user, 'invoices.view')) else Decimal('0.00')
     
-    total_revenue_collected = PaymentReceipt.objects.aggregate(
+    total_revenue_collected = PaymentReceipt.objects.filter(is_reversed=False).aggregate(
         total=Sum('amount_paid')
     )['total'] or Decimal('0.00') if (user is None or has_permission(user, 'receipts.view')) else Decimal('0.00')
 
@@ -49,7 +49,7 @@ class DashboardOverviewView(LoginRequiredMixin, View):
         quotes = Quotation.objects.select_related('customer', 'purchase_order').order_by('-created_at')[:10] if has_permission(user, 'quotations.view') else []
         jobs = LogisticsJob.objects.select_related('quote', 'customer').order_by('-created_at')[:10] if has_permission(user, 'logistics.view') else []
         invoices = Invoice.objects.select_related('customer', 'job').order_by('-created_at')[:10] if has_permission(user, 'invoices.view') else []
-        receipts = PaymentReceipt.objects.select_related('customer', 'invoice').order_by('-payment_date')[:10] if has_permission(user, 'receipts.view') else []
+        receipts = PaymentReceipt.objects.select_related('customer', 'invoice').prefetch_related('allocations__invoice').order_by('-payment_date')[:10] if has_permission(user, 'receipts.view') else []
         customers = Customer.objects.all().order_by('company_name')[:10] if has_permission(user, 'customers.view') else []
 
         context = {
@@ -148,7 +148,7 @@ class PaymentReceiptsListView(PermissionRequiredMixin, View):
     permission_required = 'receipts.view'
 
     def get(self, request):
-        receipts = PaymentReceipt.objects.select_related('customer', 'invoice').order_by('-payment_date', '-created_at')
+        receipts = PaymentReceipt.objects.select_related('customer', 'invoice').prefetch_related('allocations__invoice').order_by('-payment_date', '-created_at')
         context = {
             'active_tab': 'receipts',
             'receipts': receipts,

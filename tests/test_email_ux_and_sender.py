@@ -254,7 +254,7 @@ class EmailUXAndSenderTests(TestCase):
         response = self.client.get(reverse('dashboard_overview'))
         self.assertEqual(response.status_code, 200)
         content = response.content.decode('utf-8')
-        self.assertIn('https://cosmos-ai-labs.com:8090/snappymail/', content)
+        self.assertIn('https://cloud.cosmos-ai-labs.com:8090/snappymail/', content)
         self.assertIn('target="_blank"', content)
         self.assertIn('rel="noopener noreferrer"', content)
         self.assertIn('Webmail', content)

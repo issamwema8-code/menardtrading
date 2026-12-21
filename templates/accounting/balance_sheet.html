@@ -49,7 +49,7 @@
                 <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
             </div>
             <p class="text-3xl font-black text-slate-900 mt-3">N$ {{ balance_sheet.total_liabilities|money }}</p>
-            <p class="text-xs text-slate-500 mt-1">Accounts Payable + Net Tax Obligations</p>
+            <p class="text-xs text-slate-500 mt-1">Accounts Payable + Net Tax + Client Credits</p>
         </div>
 
         <!-- Equity Card -->
@@ -124,6 +124,13 @@
                             <p class="text-xs text-slate-500">Output VAT on invoices minus Input VAT on expenses</p>
                         </div>
                         <span class="font-bold text-slate-900">N$ {{ balance_sheet.tax_liabilities|money }}</span>
+                    </div>
+                    <div class="flex justify-between items-center py-2 border-b border-slate-100">
+                        <div>
+                            <p class="font-medium text-slate-900">Customer Credit Balances</p>
+                            <p class="text-xs text-slate-500">Overpayments held for future invoices</p>
+                        </div>
+                        <span class="font-bold text-slate-900">N$ {{ balance_sheet.customer_credit_liability|money }}</span>
                     </div>
                 </div>
                 <div class="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-between items-center">

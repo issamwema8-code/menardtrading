@@ -60,6 +60,7 @@ from apps.logistics.views import (
 from apps.billing.views import (
     IssueInvoiceActionView,
     RecordPaymentActionView,
+    ReversePaymentActionView,
     InvoicePDFDownloadView,
     ReceiptPDFDownloadView,
     QuotationPDFDownloadView,
@@ -178,6 +179,7 @@ urlpatterns = [
     path('invoices/<int:pk>/reference/', EditInvoiceReferenceView.as_view(), name='edit_invoice_reference'),
     path('jobs/<int:job_id>/issue-invoice/', IssueInvoiceActionView.as_view(), name='issue_invoice_action'),
     path('invoices/<int:invoice_id>/record-payment/', RecordPaymentActionView.as_view(), name='record_payment_action'),
+    path('receipts/<int:receipt_id>/reverse/', ReversePaymentActionView.as_view(), name='reverse_payment_action'),
     path('invoices/<int:pk>/pdf/', InvoicePDFDownloadView.as_view(), name='invoice_pdf_download'),
 
     # 6. Payment Receipts Page & PDF

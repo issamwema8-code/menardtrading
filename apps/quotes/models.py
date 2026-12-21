@@ -68,6 +68,11 @@ class Quotation(models.Model):
     valid_until = models.DateField(null=True, blank=True, db_index=True)
     notes = models.TextField(blank=True, default="Rates include comprehensive transit goods insurance. Payment terms as per agreement.")
     payment_terms_snapshot = models.CharField(max_length=255, blank=True, default='')
+    payment_schedule = models.JSONField(
+        default=list,
+        blank=True,
+        help_text='Quotation payment installments: percentage and milestone description.',
+    )
     
     quote_pdf = models.FileField(upload_to='quotes/%Y/%m/', null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)

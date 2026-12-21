@@ -10,7 +10,7 @@
 {% else %}
 <p class="lead-p">
   Thank you for your payment of <strong>N$ {{ receipt.amount_paid|money }}</strong> to Menard Trading CC. 
-  We have recorded your payment against Invoice <strong>#{{ receipt.invoice.invoice_number }}</strong>. Your official payment receipt is attached for your records.
+  We applied it oldest-invoice-first across the invoices below. Your official payment receipt is attached for your records.
 </p>
 {% endif %}
 
@@ -21,8 +21,13 @@
       <td class="info-value">#{{ receipt.receipt_number }}</td>
     </tr>
     <tr>
-      <td class="info-label">Invoice Settled:</td>
-      <td class="info-value">#{{ receipt.invoice.invoice_number }}</td>
+      <td class="info-label">Applied To:</td>
+      <td class="info-value">
+        {% for allocation in receipt.allocations.all %}
+        #{{ allocation.invoice.invoice_number }} — N$ {{ allocation.amount|money }}{% if not forloop.last %}<br>{% endif %}
+        {% empty %}
+        {% if receipt.credit_lot %}Client credit account{% else %}No outstanding invoice{% endif %}
+        {% endfor %}
     </tr>
     <tr>
       <td class="info-label">Payment Date:</td>
@@ -40,13 +45,12 @@
       <td class="info-label">Amount Received:</td>
       <td class="info-value" style="color: #16a34a; font-size: 15px;"><strong>N$ {{ receipt.amount_paid|money }}</strong></td>
     </tr>
-    <tr style="background-color: #f1f5f9;">
-      <td class="info-label" style="padding-top: 10px; padding-bottom: 10px;"><strong>Remaining Invoice Balance:</strong></td>
-      <td class="info-value" style="padding-top: 10px; padding-bottom: 10px; font-weight: bold; color: {% if receipt.invoice.balance_due > 0 %}#dc2626{% else %}#16a34a{% endif %};">
-        N$ {{ receipt.invoice.balance_due|money }}
-        {% if receipt.invoice.balance_due == 0 %}<span style="color: #166534; font-size: 12px; font-weight: 600; margin-left: 6px;">(Settled in Full)</span>{% endif %}
-      </td>
+    {% if receipt.credit_lot %}
+    <tr style="background-color: #f0f9ff;">
+      <td class="info-label">Credit Added:</td>
+      <td class="info-value">N$ {{ receipt.credit_lot.original_amount|money }} — automatically applied to future invoices.</td>
     </tr>
+    {% endif %}
   </table>
 </div>
 

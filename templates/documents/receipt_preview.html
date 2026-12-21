@@ -15,9 +15,15 @@
       </a>
       <div>
         <div class="flex items-center gap-2">
+          {% if receipt.is_reversed %}
+          <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30">
+            Payment Reversed
+          </span>
+          {% else %}
           <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
             Payment Settled
           </span>
+          {% endif %}
           <span class="text-xs text-slate-400 font-mono">{{ receipt.receipt_number }}</span>
         </div>
         <h1 class="text-lg font-bold text-white mt-0.5">Receipt Preview</h1>
@@ -30,10 +36,12 @@
         <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
         Download PDF
       </a>
+      {% if not receipt.is_reversed %}
       <button type="button" @click="showEmailModal = true" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl shadow-md transition font-medium cursor-pointer">
         <svg class="w-4 h-4 text-slate-950" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
         Send Receipt
       </button>
+      {% endif %}
     </div>
   </div>
 

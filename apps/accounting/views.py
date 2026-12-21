@@ -509,7 +509,10 @@ class CustomerStatementsView(PermissionRequiredMixin, View):
         customer_cards = []
         for c in customers:
             total_inv = sum((i.total_amount for i in c.invoices.exclude(status=Invoice.Status.CANCELLED)), Decimal('0.00'))
-            total_paid = sum((p.amount_paid for p in c.payment_receipts.all()), Decimal('0.00'))
+            total_paid = sum(
+                (p.amount_paid for p in c.payment_receipts.filter(is_reversed=False)),
+                Decimal('0.00')
+            )
             outstanding = total_inv - total_paid
             customer_cards.append({
                 'customer': c,
@@ -595,7 +598,9 @@ class ReportsHubView(PermissionRequiredMixin, View):
                 payment_date__gte=start_date,
                 payment_date__lte=end_date
             ).select_related('customer', 'invoice').order_by('-payment_date')
-            data['total_collected'] = data['payments'].aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
+            data['total_collected'] = data['payments'].filter(
+                is_reversed=False
+            ).aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
 
         elif report_type == 'ar':
             data['ar'] = get_ar_summary()
@@ -650,9 +655,20 @@ class ExportReportCSVView(PermissionRequiredMixin, View):
                 writer.writerow([inv.invoice_number, inv.issue_date, inv.customer.company_name, inv.get_invoice_type_display(), inv.get_status_display(), inv.subtotal, inv.vat_amount, inv.total_amount, inv.amount_paid, inv.balance_due])
 
         elif report_type == 'payments':
-            writer.writerow(['Receipt Number', 'Payment Date', 'Customer', 'Invoice Number', 'Payment Method', 'Reference', 'Amount Paid'])
+            writer.writerow(['Receipt Number', 'Payment Date', 'Customer', 'Invoice Number', 'Payment Method', 'Reference', 'Amount Paid', 'Reversed', 'Reversed At', 'Reversal Reason'])
             for rcp in PaymentReceipt.objects.filter(payment_date__gte=start_date, payment_date__lte=end_date).order_by('-payment_date'):
-                writer.writerow([rcp.receipt_number, rcp.payment_date, rcp.customer.company_name, rcp.invoice.invoice_number, rcp.get_payment_method_display(), rcp.transaction_reference, rcp.amount_paid])
+                writer.writerow([
+                    rcp.receipt_number,
+                    rcp.payment_date,
+                    rcp.customer.company_name,
+                    rcp.invoice.invoice_number if rcp.invoice else '',
+                    rcp.get_payment_method_display(),
+                    rcp.transaction_reference,
+                    rcp.amount_paid,
+                    rcp.is_reversed,
+                    rcp.reversed_at or '',
+                    rcp.reversal_reason,
+                ])
 
         elif report_type == 'expenses':
             writer.writerow(['Expense Number', 'Date', 'Category', 'Vendor/Payee', 'Description', 'Payment Method', 'Status', 'Subtotal', 'VAT Amount', 'Total Amount'])

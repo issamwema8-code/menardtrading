@@ -11,9 +11,67 @@ from apps.quotes.models import Quotation
 from apps.logistics.models import LogisticsJob
 from apps.billing.models import Invoice, InvoiceLineItem
 from apps.billing.pdf_services import generate_quotation_pdf, generate_invoice_pdf
+from apps.billing.payment_services import apply_customer_credit
 from menard_core.brevo_email import send_departmental_email
 
 logger = logging.getLogger(__name__)
+
+
+def normalize_quotation_payment_schedule(percentages, descriptions):
+    """Validate and normalize a quotation payment schedule."""
+    if not percentages:
+        return [{'percentage': '100.00', 'description': 'Full payment'}]
+    schedule = []
+    for index, percentage_raw in enumerate(percentages):
+        description = str(descriptions[index] if index < len(descriptions) else '').strip()
+        try:
+            percentage = Decimal(str(percentage_raw).strip())
+        except Exception:
+            return None
+        if percentage <= 0 or percentage > 100 or not description:
+            return None
+        schedule.append({
+            'percentage': str(percentage.quantize(Decimal('0.01'))),
+            'description': description[:180],
+        })
+    if not schedule or len(schedule) > 20:
+        return None
+    total = sum((Decimal(row['percentage']) for row in schedule), Decimal('0.00'))
+    if abs(total - Decimal('100.00')) > Decimal('0.01'):
+        return None
+    return schedule
+
+
+def get_quotation_payment_schedule(quote):
+    schedule = quote.payment_schedule if isinstance(quote.payment_schedule, list) else []
+    normalized = []
+    for index, row in enumerate(schedule):
+        if not isinstance(row, dict):
+            continue
+        try:
+            percentage = Decimal(str(row.get('percentage', '0')))
+        except Exception:
+            continue
+        description = str(row.get('description', '')).strip()
+        if percentage <= 0 or percentage > 100 or not description:
+            continue
+        normalized.append({'percentage': str(percentage.quantize(Decimal('0.01'))), 'description': description[:180]})
+    if normalized and sum((Decimal(row['percentage']) for row in normalized), Decimal('0.00')) == Decimal('100.00'):
+        return normalized
+    return [{'percentage': '100.00', 'description': 'Full payment'}]
+
+
+def allocate_quotation_schedule_amount(total, schedule):
+    remaining = total.quantize(Decimal('0.01'))
+    allocations = []
+    for index, row in enumerate(schedule):
+        if index == len(schedule) - 1:
+            amount = remaining
+        else:
+            amount = (total * Decimal(row['percentage']) / Decimal('100.00')).quantize(Decimal('0.01'))
+        allocations.append(amount)
+        remaining = (remaining - amount).quantize(Decimal('0.01'))
+    return allocations
 
 
 class CustomerQuotePortalView(View):
@@ -64,75 +122,64 @@ class CustomerApproveQuoteView(View):
                 notes=f"Auto-generated from approved Quote #{quote.quote_number} (PO #{po.po_number if po else 'N/A'})"
             )
 
-            # 2. Automatically generate first invoice according to Customer Payment Terms
-            terms = (quote.customer.payment_terms if quote.customer else '50_DEPOSIT_50_POD') or '50_DEPOSIT_50_POD'
+            # 2. Generate every invoice installment from the schedule stored on this quotation.
+            schedule = get_quotation_payment_schedule(quote)
+            subtotal_allocations = allocate_quotation_schedule_amount(quote.subtotal, schedule)
             due_date = timezone.now().date() + timezone.timedelta(days=7)
-            inv = None
+            created_invoices = []
+            invoice_email_failed = None
 
-            pct = None
-            if terms == '50_DEPOSIT_50_POD':
-                pct = 50
-            elif terms == '30_DEPOSIT_70_POD':
-                pct = 30
-            elif 'DEPOSIT' in str(terms).upper():
-                m = re.search(r'(\d+)', str(terms))
-                if m:
-                    pct = int(m.group(1))
+            for index, row in enumerate(schedule):
+                percentage = Decimal(row['percentage'])
+                subtotal = subtotal_allocations[index]
+                if subtotal <= 0:
+                    continue
 
-            if terms == '100_UPFRONT' or (pct is None and terms in ['COD', '30_DAYS_NET', '14_DAYS_NET', '7_DAYS_NET', 'CUSTOM']):
-                inv = Invoice.objects.create(
-                    job=job,
-                    quote=quote,
-                    customer=quote.customer,
-                    invoice_type=Invoice.InvoiceType.FULL,
-                    due_date=due_date,
-                    notes="100% Upfront payment before truck dispatch." if terms == '100_UPFRONT' else "Payment strictly according to agreed terms."
-                )
-                for item in quote.line_items.all():
-                    InvoiceLineItem.objects.create(
-                        invoice=inv,
-                        description=item.description,
-                        quantity=item.quantity,
-                        unit_price=item.unit_price,
+                invoice_type = Invoice.InvoiceType.FULL
+                if len(schedule) > 1:
+                    invoice_type = (
+                        Invoice.InvoiceType.PARTIAL_DEPOSIT
+                        if index == 0
+                        else Invoice.InvoiceType.PARTIAL_BALANCE
                     )
-                inv.recalculate_totals()
-                invoice_pdf_bytes = generate_invoice_pdf(inv)
 
-            elif pct:
                 inv = Invoice.objects.create(
                     job=job,
                     quote=quote,
                     customer=quote.customer,
-                    invoice_type=Invoice.InvoiceType.PARTIAL_DEPOSIT,
+                    invoice_type=invoice_type,
+                    status=Invoice.Status.ISSUED,
                     due_date=due_date,
-                    notes=f"{pct}% Mobilization deposit required prior to loading."
+                    notes=f"Installment {index + 1} of {len(schedule)}: {percentage}% - {row['description']}",
                 )
-                deposit_subtotal = (quote.subtotal * (Decimal(str(pct)) / Decimal('100.00'))).quantize(Decimal('0.01'))
                 InvoiceLineItem.objects.create(
                     invoice=inv,
-                    description=f"{pct}% Mobilization Deposit for Job #{job.job_number} ({quote.quote_number})",
+                    description=f"{row['description']} - {percentage}% of Quotation #{quote.quote_number}",
                     quantity=Decimal('1.00'),
-                    unit_price=deposit_subtotal,
+                    unit_price=subtotal,
                 )
                 inv.recalculate_totals()
+                apply_customer_credit(quote.customer_id)
+                created_invoices.append(inv)
+
                 invoice_pdf_bytes = generate_invoice_pdf(inv)
+                if quote.customer.email:
+                    invoice_email_result = send_departmental_email(
+                        department='invoicing',
+                        recipient_list=[quote.customer.email],
+                        subject=f"Tax Invoice #{inv.invoice_number} – Menard Trading CC",
+                        template_name='emails/invoice_sent.html',
+                        context={'invoice': inv},
+                        attachments=[(f"{inv.invoice_number}.pdf", invoice_pdf_bytes, 'application/pdf')]
+                    )
+                    if not invoice_email_result[0]:
+                        invoice_email_failed = invoice_email_result[1]
 
-            # Send notification email with the new invoice to the customer
-            invoice_email_result = None
-            if 'inv' in locals() and inv and quote.customer.email:
-                invoice_email_result = send_departmental_email(
-                    department='invoicing',
-                    recipient_list=[quote.customer.email],
-                    subject=f"Tax Invoice #{inv.invoice_number} – Menard Trading CC",
-                    template_name='emails/invoice_sent.html',
-                    context={'invoice': inv},
-                    attachments=[(f"{inv.invoice_number}.pdf", invoice_pdf_bytes, 'application/pdf')]
-                )
-
-            if invoice_email_result and not invoice_email_result[0]:
-                messages.error(request, f"Quotation approved and Job #{job.job_number} created, but invoice email delivery failed: {invoice_email_result[1]}")
+            if invoice_email_failed:
+                messages.error(request, f"Quotation approved and Job #{job.job_number} created, but one or more invoice emails failed: {invoice_email_failed}")
             else:
-                messages.success(request, f"Quotation #{quote.quote_number} approved! Job #{job.job_number} created.")
+                count_text = f"{len(created_invoices)} invoice(s)" if len(created_invoices) != 1 else "invoice"
+                messages.success(request, f"Quotation #{quote.quote_number} approved! Job #{job.job_number} and {count_text} created.")
             return redirect('quote_portal', token=token)
 
 
@@ -210,7 +257,7 @@ class CreateQuotationView(PermissionRequiredMixin, View):
 
     def post(self, request):
         from django.db import transaction
-        from apps.customers.models import Customer
+        from apps.customers.models import Customer, PaymentTermOption
         from apps.quotes.models import QuoteLineItem
         from decimal import Decimal
 
@@ -229,6 +276,13 @@ class CreateQuotationView(PermissionRequiredMixin, View):
             vat_rate = CompanySettings.get_settings().vat_rate
 
         valid_days = int(request.POST.get('validity_days') or request.POST.get('valid_days') or 14)
+        payment_schedule = normalize_quotation_payment_schedule(
+            request.POST.getlist('payment_percentages[]'),
+            request.POST.getlist('payment_descriptions[]'),
+        )
+        if not payment_schedule:
+            messages.error(request, 'Payment percentages must total 100% and every milestone needs a description.')
+            return redirect(request.META.get('HTTP_REFERER', 'create_quotation'))
 
         with transaction.atomic():
             quote = Quotation.objects.create(
@@ -237,7 +291,12 @@ class CreateQuotationView(PermissionRequiredMixin, View):
                 valid_until=timezone.now().date() + timezone.timedelta(days=valid_days),
                 notes=notes,
                 vat_rate=vat_rate,
-                status=Quotation.Status.DRAFT
+                status=Quotation.Status.DRAFT,
+                payment_schedule=payment_schedule,
+                payment_terms_snapshot=' | '.join(
+                    f"{row['percentage'].rstrip('0').rstrip('.')}% - {row['description']}"
+                    for row in payment_schedule
+                ),
             )
 
             descriptions = request.POST.getlist('descriptions[]') or request.POST.getlist('description')
@@ -335,6 +394,7 @@ class QuotationDataAPIView(PermissionRequiredMixin, View):
             'vat_rate': str(quote.vat_rate),
             'vat_amount': str(quote.vat_amount),
             'total_amount': str(quote.total_amount),
+            'payment_schedule': get_quotation_payment_schedule(quote),
             'items': items,
         })
 
@@ -372,6 +432,7 @@ class UpdateQuotationView(PermissionRequiredMixin, View):
             'customers': customers,
             'payment_terms': payment_terms,
             'items_json': json.dumps(items_data),
+            'payment_schedule_json': json.dumps(get_quotation_payment_schedule(quote)),
         })
 
     def post(self, request, pk):
@@ -406,6 +467,19 @@ class UpdateQuotationView(PermissionRequiredMixin, View):
             elif request.POST.get('validity_days') or request.POST.get('valid_days'):
                 valid_days = int(request.POST.get('validity_days') or request.POST.get('valid_days') or 14)
                 quote.valid_until = timezone.now().date() + timezone.timedelta(days=valid_days)
+
+            payment_schedule = normalize_quotation_payment_schedule(
+                request.POST.getlist('payment_percentages[]'),
+                request.POST.getlist('payment_descriptions[]'),
+            )
+            if not payment_schedule:
+                messages.error(request, 'Payment percentages must total 100% and every milestone needs a description.')
+                return redirect(request.META.get('HTTP_REFERER', 'quotes_list'))
+            quote.payment_schedule = payment_schedule
+            quote.payment_terms_snapshot = ' | '.join(
+                f"{row['percentage'].rstrip('0').rstrip('.')}% - {row['description']}"
+                for row in payment_schedule
+            )
 
             new_status = request.POST.get('status')
             if new_status and new_status in Quotation.Status.values:

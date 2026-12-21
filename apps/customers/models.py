@@ -155,6 +155,7 @@ class Customer(models.Model):
         """
         from decimal import Decimal
         from django.db.models import Sum
+        from apps.billing.models import CustomerCreditAccount
 
         invoices_agg = self.invoices.aggregate(
             total_invoiced=Sum('total_amount'),
@@ -164,11 +165,15 @@ class Customer(models.Model):
         total_invoiced = invoices_agg['total_invoiced'] or Decimal('0.00')
         total_paid = invoices_agg['total_paid'] or Decimal('0.00')
         total_balance_due = invoices_agg['total_balance'] or Decimal('0.00')
+        available_credit = CustomerCreditAccount.objects.filter(
+            customer_id=self.pk
+        ).values_list('balance', flat=True).first() or Decimal('0.00')
 
         return {
             'total_invoiced': total_invoiced,
             'total_paid': total_paid,
             'total_balance_due': total_balance_due,
+            'available_credit': available_credit,
             'credit_limit': self.credit_limit,
             'invoices_count': self.invoices.count(),
             'unpaid_invoices_count': self.invoices.filter(balance_due__gt=0).count(),
@@ -194,6 +199,8 @@ class Customer(models.Model):
         self.save(update_fields=['is_active', 'updated_at'])
 
     def to_dict(self) -> dict:
+        from apps.billing.models import CustomerCreditAccount
+
         return {
             'id': self.id,
             'company_name': self.company_name,
@@ -209,6 +216,10 @@ class Customer(models.Model):
             'payment_terms': self.payment_terms,
             'payment_terms_display': self.get_payment_terms_display(),
             'credit_limit': float(self.credit_limit or 0),
+            'available_credit': float(
+                CustomerCreditAccount.objects.filter(customer_id=self.pk)
+                .values_list('balance', flat=True).first() or 0
+            ),
             'is_active': self.is_active,
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None,

@@ -1,5 +1,5 @@
 import logging
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from django.conf import settings
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import HttpResponse, Http404
@@ -9,6 +9,11 @@ from django.contrib import messages
 from apps.accounts.permissions import PermissionRequiredMixin
 from apps.accounts.audit import log_audit_event
 from apps.billing.models import Invoice, InvoiceLineItem, PaymentReceipt
+from apps.billing.payment_services import (
+    apply_customer_credit,
+    record_customer_payment,
+    reverse_customer_payment,
+)
 from apps.logistics.models import LogisticsJob
 from apps.quotes.models import Quotation
 from apps.billing.pdf_services import generate_invoice_pdf, generate_receipt_pdf, generate_quotation_pdf
@@ -40,6 +45,7 @@ class IssueInvoiceActionView(PermissionRequiredMixin, View):
                     quote=job.quote,
                     customer=job.customer,
                     invoice_type=Invoice.InvoiceType.FULL,
+                    status=Invoice.Status.ISSUED,
                     reference_number=job.quote.reference_number or (job.quote.purchase_order.po_number if job.quote.purchase_order else ''),
                     due_date=due_date,
                     notes="Standard Full Invoice for transport consignment."
@@ -61,6 +67,7 @@ class IssueInvoiceActionView(PermissionRequiredMixin, View):
                     quote=job.quote,
                     customer=job.customer,
                     invoice_type=Invoice.InvoiceType.PARTIAL_DEPOSIT,
+                    status=Invoice.Status.ISSUED,
                     reference_number=job.quote.reference_number or (job.quote.purchase_order.po_number if job.quote.purchase_order else ''),
                     due_date=due_date,
                     notes=f"{pct}% Mobilization deposit."
@@ -84,6 +91,7 @@ class IssueInvoiceActionView(PermissionRequiredMixin, View):
                     quote=job.quote,
                     customer=job.customer,
                     invoice_type=Invoice.InvoiceType.PARTIAL_BALANCE,
+                    status=Invoice.Status.ISSUED,
                     reference_number=job.quote.reference_number or (job.quote.purchase_order.po_number if job.quote.purchase_order else ''),
                     due_date=due_date,
                     notes=f"Final balance invoice upon Proof of Delivery for Job #{job.job_number}."
@@ -104,6 +112,7 @@ class IssueInvoiceActionView(PermissionRequiredMixin, View):
                     quote=job.quote,
                     customer=job.customer,
                     invoice_type=Invoice.InvoiceType.ADD_ON,
+                    status=Invoice.Status.ISSUED,
                     reference_number=job.quote.reference_number or (job.quote.purchase_order.po_number if job.quote.purchase_order else ''),
                     due_date=due_date,
                     notes="Supplementary charge for route additions / waiting time."
@@ -115,6 +124,8 @@ class IssueInvoiceActionView(PermissionRequiredMixin, View):
                     unit_price=amount,
                 )
                 inv.recalculate_totals()
+
+            apply_customer_credit(job.customer_id)
 
             # Generate PDF and Email Customer
             invoice_pdf_bytes = generate_invoice_pdf(inv)
@@ -146,77 +157,122 @@ class RecordPaymentActionView(PermissionRequiredMixin, View):
     permission_required = 'invoices.record_payment'
 
     def post(self, request, invoice_id):
-        from django.db import transaction
-        with transaction.atomic():
-            inv = Invoice.objects.select_for_update().filter(pk=invoice_id).first()
-            if not inv:
-                return render(request, '404.html', status=404)
+        inv = get_object_or_404(Invoice.objects.select_related('customer'), pk=invoice_id)
+        raw_amt = request.POST.get('amount_paid', str(inv.balance_due))
+        try:
+            amount_paid = Decimal(str(raw_amt).strip())
+        except (InvalidOperation, ValueError, TypeError):
+            messages.error(request, "Enter a valid payment amount.")
+            return redirect(request.META.get('HTTP_REFERER', 'billing_list'))
 
-            raw_amt = request.POST.get('amount_paid', str(inv.balance_due))
-            try:
-                amount_paid = Decimal(str(raw_amt).strip())
-            except Exception:
-                amount_paid = inv.balance_due
+        if (
+            not amount_paid.is_finite()
+            or amount_paid <= Decimal('0.00')
+            or amount_paid.as_tuple().exponent < -2
+            or amount_paid > Decimal('9999999999.99')
+        ):
+            messages.error(request, "Payment must be a positive amount with no more than two decimal places.")
+            return redirect(request.META.get('HTTP_REFERER', 'billing_list'))
 
-            if amount_paid <= Decimal('0.00'):
-                messages.error(request, "Payment amount must be greater than zero.")
-                return redirect(request.META.get('HTTP_REFERER', 'billing_list'))
+        method = request.POST.get('payment_method', PaymentReceipt.PaymentMethod.EFT)
+        if method not in PaymentReceipt.PaymentMethod.values:
+            messages.error(request, "Choose a valid payment method.")
+            return redirect(request.META.get('HTTP_REFERER', 'billing_list'))
+        tx_ref = request.POST.get('transaction_reference', '').strip()
+        if len(tx_ref) > 100:
+            messages.error(request, "Payment reference must be 100 characters or fewer.")
+            return redirect(request.META.get('HTTP_REFERER', 'billing_list'))
+        if not tx_ref:
+            tx_ref = f"EFT-{timezone.now().strftime('%Y%m%d%H%M')}"
+        notes = request.POST.get('notes', '')
 
-            method = request.POST.get('payment_method', PaymentReceipt.PaymentMethod.EFT)
-            tx_ref = request.POST.get('transaction_reference', f"EFT-{timezone.now().strftime('%Y%m%d%H%M')}")
-            notes = request.POST.get('notes', '')
+        receipt, credit_added = record_customer_payment(
+            invoice_id=inv.pk,
+            amount=amount_paid,
+            payment_method=method,
+            transaction_reference=tx_ref,
+            notes=notes
+        )
 
-            receipt = PaymentReceipt.objects.create(
-                invoice=inv,
-                customer=inv.customer,
-                amount_paid=amount_paid,
-                payment_method=method,
-                transaction_reference=tx_ref,
-                payment_date=timezone.now().date(),
-                notes=notes
+        receipt.refresh_from_db()
+        pdf_bytes = generate_receipt_pdf(receipt)
+        allocated_invoices = list(
+            receipt.allocations.select_related('invoice').order_by(
+                'invoice__issue_date', 'invoice_id'
             )
+        )
 
-            # Refresh invoice and receipt from DB
-            inv.refresh_from_db()
-            receipt.refresh_from_db()
+        log_audit_event(
+            request=request,
+            user=request.user,
+            action='PAYMENT_RECORDED',
+            resource_type='PaymentReceipt',
+            resource_id=receipt.receipt_number,
+            details={
+                'amount': str(amount_paid),
+                'method': method,
+                'ref': tx_ref,
+                'receipt_number': receipt.receipt_number,
+                'allocated_invoices': [
+                    {'invoice': allocation.invoice.invoice_number, 'amount': str(allocation.amount)}
+                    for allocation in allocated_invoices
+                ],
+                'credit_added': str(credit_added),
+            },
+            result='SUCCESS'
+        )
 
-            # Update associated Job if fully settled
-            job = inv.job
-            if job and job.remaining_uninvoiced == Decimal('0.00') and all(i.status == Invoice.Status.PAID for i in job.invoices.all()):
-                job.status = LogisticsJob.Status.CLOSED
-                job.save(update_fields=['status'])
-
-            # Generate Receipt PDF
-            pdf_bytes = generate_receipt_pdf(receipt)
-
-            # Log financial audit event
-            log_audit_event(
-                request=request,
-                user=request.user,
-                action='PAYMENT_RECORDED',
-                resource_type='Invoice',
-                resource_id=inv.invoice_number,
-                details={'amount': str(amount_paid), 'method': method, 'ref': tx_ref, 'receipt_number': receipt.receipt_number},
-                result='SUCCESS'
+        receipt_email_result = None
+        if receipt.customer.email:
+            receipt_email_result = send_departmental_email(
+                department='invoicing',
+                recipient_list=[receipt.customer.email],
+                subject=f"Payment Receipt #{receipt.receipt_number} – Menard Trading CC",
+                template_name='emails/receipt_sent.html',
+                context={'receipt': receipt},
+                attachments=[(f"{receipt.receipt_number}.pdf", pdf_bytes, 'application/pdf')] if pdf_bytes else None
             )
-
-            # Automatically email Receipt to customer via Brevo
-            receipt_email_result = None
-            if inv.customer.email:
-                receipt_email_result = send_departmental_email(
-                    department='invoicing',
-                    recipient_list=[inv.customer.email],
-                    subject=f"Payment Receipt #{receipt.receipt_number} – Menard Trading CC",
-                    template_name='emails/receipt_sent.html',
-                    context={'receipt': receipt},
-                    attachments=[(f"{receipt.receipt_number}.pdf", pdf_bytes, 'application/pdf')] if pdf_bytes else None
-                )
 
         from menard_core.formatters import format_money
         if receipt_email_result and not receipt_email_result[0]:
-            messages.error(request, f"Payment recorded and receipt #{receipt.receipt_number} generated, but email delivery failed: {receipt_email_result[1]}")
+            credit_message = f" {format_money(credit_added, 'R')} was added to client credit." if credit_added else ""
+            messages.error(request, f"Payment recorded and receipt #{receipt.receipt_number} generated.{credit_message} Email delivery failed: {receipt_email_result[1]}")
         else:
-            messages.success(request, f"Payment of {format_money(amount_paid, 'R')} recorded. Receipt #{receipt.receipt_number} sent to client.")
+            credit_message = f" {format_money(credit_added, 'R')} added to client credit." if credit_added else ""
+            messages.success(request, f"Payment of {format_money(amount_paid, 'R')} recorded oldest-invoice-first. Receipt #{receipt.receipt_number} sent to client.{credit_message}")
+        return redirect(request.META.get('HTTP_REFERER', 'receipts_list'))
+
+
+class ReversePaymentActionView(PermissionRequiredMixin, View):
+    permission_required = 'invoices.record_payment'
+
+    def post(self, request, receipt_id):
+        receipt = get_object_or_404(PaymentReceipt, pk=receipt_id)
+        reason = request.POST.get('reversal_reason', '').strip()
+        if not reason:
+            messages.error(request, "Provide a reason before reversing this payment.")
+            return redirect(request.META.get('HTTP_REFERER', 'receipts_list'))
+
+        try:
+            reversed_receipt = reverse_customer_payment(receipt.pk, request.user, reason)
+        except ValueError as error:
+            messages.error(request, str(error))
+            return redirect(request.META.get('HTTP_REFERER', 'receipts_list'))
+
+        log_audit_event(
+            request=request,
+            user=request.user,
+            action='PAYMENT_REVERSED',
+            resource_type='PaymentReceipt',
+            resource_id=reversed_receipt.receipt_number,
+            details={'amount': str(reversed_receipt.amount_paid), 'reason': reason},
+            result='SUCCESS'
+        )
+        messages.success(
+            request,
+            f"Payment receipt #{reversed_receipt.receipt_number} was reversed. "
+            "Its invoice allocations and any unused client credit have been undone."
+        )
         return redirect(request.META.get('HTTP_REFERER', 'receipts_list'))
 
 
@@ -235,7 +291,12 @@ class ReceiptPreviewView(PermissionRequiredMixin, View):
     permission_required = 'receipts.view'
 
     def get(self, request, pk):
-        rcp = get_object_or_404(PaymentReceipt, pk=pk)
+        rcp = get_object_or_404(
+            PaymentReceipt.objects.select_related('customer', 'invoice').prefetch_related(
+                'allocations__invoice'
+            ),
+            pk=pk
+        )
         return render(request, 'documents/receipt_preview.html', {
             'receipt': rcp,
             'active_tab': 'receipts'
@@ -296,7 +357,15 @@ class SendReceiptEmailView(PermissionRequiredMixin, View):
     permission_required = 'receipts.view'
 
     def post(self, request, pk):
-        rcp = get_object_or_404(PaymentReceipt, pk=pk)
+        rcp = get_object_or_404(
+            PaymentReceipt.objects.select_related('customer', 'invoice').prefetch_related(
+                'allocations__invoice'
+            ),
+            pk=pk
+        )
+        if rcp.is_reversed:
+            messages.error(request, "A reversed payment receipt cannot be sent as proof of payment.")
+            return redirect('receipt_preview', pk=rcp.id)
         recipient_email = request.POST.get('recipient_email', '').strip() or (rcp.customer.email if rcp.customer else '')
 
         if not recipient_email or '@' not in recipient_email:
@@ -372,7 +441,12 @@ class ReceiptPDFDownloadView(PermissionRequiredMixin, View):
     permission_required = 'receipts.download'
 
     def get(self, request, pk):
-        rcp = get_object_or_404(PaymentReceipt, pk=pk)
+        rcp = get_object_or_404(
+            PaymentReceipt.objects.select_related('customer', 'invoice').prefetch_related(
+                'allocations__invoice'
+            ),
+            pk=pk
+        )
         pdf_bytes = generate_receipt_pdf(rcp)
         response = HttpResponse(pdf_bytes or (rcp.receipt_pdf.read() if rcp.receipt_pdf else b""), content_type='application/pdf')
         response['Content-Disposition'] = f'inline; filename="{rcp.receipt_number}.pdf"'
@@ -487,6 +561,7 @@ class CreateDirectInvoiceView(PermissionRequiredMixin, View):
                 )
 
             inv.recalculate_totals()
+            apply_customer_credit(customer.pk)
             pdf_bytes = generate_invoice_pdf(inv)
 
             log_audit_event(

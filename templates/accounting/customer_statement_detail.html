@@ -35,7 +35,7 @@
     </div>
 
     <!-- Summary KPI Cards -->
-    <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+    <div class="grid grid-cols-1 md:grid-cols-5 gap-4">
         <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
             <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Opening Balance</p>
             <p class="text-2xl font-bold text-slate-900 mt-2">N$ {{ statement.opening_balance|money }}</p>
@@ -58,6 +58,11 @@
             </p>
             <p class="text-xs {% if statement.closing_balance > 0 %}text-amber-700{% else %}text-emerald-700{% endif %} mt-1">Total outstanding amount</p>
         </div>
+        <div class="bg-sky-50/70 p-5 rounded-2xl border border-sky-200 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-sky-700">Available Client Credit</p>
+            <p class="text-2xl font-bold text-sky-900 mt-2">N$ {{ statement.available_credit|money }}</p>
+            <p class="text-xs text-sky-700 mt-1">Applied automatically to invoices</p>
+        </div>
     </div>
 
     <!-- Chronological Statement Ledger Table -->
@@ -76,7 +81,7 @@
                         <th class="px-6 py-3.5">Transaction Type</th>
                         <th class="px-6 py-3.5">Reference #</th>
                         <th class="px-6 py-3.5">Description</th>
-                        <th class="px-6 py-3.5 text-right">Debit (Invoiced)</th>
+                        <th class="px-6 py-3.5 text-right">Debit (Invoices / Reversals)</th>
                         <th class="px-6 py-3.5 text-right">Credit (Paid)</th>
                         <th class="px-6 py-3.5 text-right">Running Balance</th>
                     </tr>
@@ -101,6 +106,8 @@
                         <td class="px-6 py-4">
                             {% if item.type == 'INVOICE' %}
                             <span class="px-2.5 py-1 text-xs font-semibold rounded-full bg-blue-50 text-blue-700 border border-blue-200">Invoice</span>
+                            {% elif item.type == 'PAYMENT_REVERSAL' %}
+                            <span class="px-2.5 py-1 text-xs font-semibold rounded-full bg-rose-50 text-rose-700 border border-rose-200">Payment Reversal</span>
                             {% else %}
                             <span class="px-2.5 py-1 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Payment</span>
                             {% endif %}

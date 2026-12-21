@@ -7,21 +7,6 @@
     @page {
       size: a4 portrait;
       margin: 1.2cm;
-      margin-top: 1.2cm;
-      margin-bottom: 0cm;
-      @frame content_frame {
-        left: 1.2cm;
-        right: 1.2cm;
-        top: 1.2cm;
-        bottom: 7.5cm;
-      }
-      @frame footer_frame {
-        -pdf-frame-content: doc_bottom_section;
-        left: 1.2cm;
-        right: 1.2cm;
-        bottom: 0.8cm;
-        height: 6.5cm;
-      }
     }
     body {
       font-family: Helvetica, Arial, sans-serif;
@@ -247,10 +232,10 @@
       line-height: 1.4;
     }
     .doc-bottom-section {
-      margin-top: 25px;
+      margin-top: 16px;
     }
     .doc-footer {
-      margin-top: 20px;
+      margin-top: 16px;
       padding-top: 10px;
       border-top: 1px solid #e2e8f0;
       text-align: center;
@@ -394,7 +379,7 @@
   </div> <!-- end .doc-content-body -->
 
   <!-- Bottom Split: Terms & Approvals (Left) vs Summary Totals (Right) -->
-  <div id="doc_bottom_section" class="doc-bottom-section">
+  <div class="doc-bottom-section">
     <table class="footer-split-table">
       <tr>
         <!-- Terms & Notes -->
@@ -406,6 +391,21 @@
             &bull; Rates are subject to standard Menard Trading CC Conditions of Carriage.<br>
             &bull; <strong>To approve this quote</strong>, click "Approve" in your client email portal or reply with formal Purchase Order.
           </div>
+          {% if quote.payment_schedule %}
+          <div class="terms-box" style="margin-top: 8px;">
+            <strong style="color: #0f172a; text-transform: uppercase; font-size: 8pt; display: block; margin-bottom: 5px;">Payment Terms:</strong>
+            <table style="width: 100%; border-collapse: collapse; font-size: 8pt;">
+              {% for row in quote.payment_schedule %}
+              {% if row.description and row.percentage %}
+              <tr>
+                <td style="padding: 3px 0; border-bottom: 1px solid #e2e8f0;"><strong>{{ row.percentage }}%</strong></td>
+                <td style="padding: 3px 0; border-bottom: 1px solid #e2e8f0;">{{ row.description }}</td>
+              </tr>
+              {% endif %}
+              {% endfor %}
+            </table>
+          </div>
+          {% endif %}
         </td>
 
         <!-- Totals Summary Table -->

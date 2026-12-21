@@ -4,6 +4,7 @@ from django.db.models import Sum, Q, F, Count
 from django.utils import timezone
 
 from apps.billing.models import Invoice, PaymentReceipt
+from apps.billing.payment_services import get_customer_credit_liability
 from apps.customers.models import Customer
 from apps.logistics.models import LogisticsJob
 from apps.quotes.models import Quotation
@@ -58,7 +59,7 @@ def get_ar_summary():
 
     total_receivables = unpaid_invoices.aggregate(total=Sum('balance_due'))['total'] or Decimal('0.00')
     total_invoiced = Invoice.objects.exclude(status=Invoice.Status.CANCELLED).aggregate(total=Sum('total_amount'))['total'] or Decimal('0.00')
-    total_collected = PaymentReceipt.objects.aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
+    total_collected = PaymentReceipt.objects.filter(is_reversed=False).aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
 
     # Current vs Overdue
     current_ar = unpaid_invoices.filter(due_date__gte=today).aggregate(total=Sum('balance_due'))['total'] or Decimal('0.00')
@@ -322,11 +323,15 @@ def get_balance_sheet(as_of_date=None):
 
     # 1. Assets
     total_receipts = PaymentReceipt.objects.filter(payment_date__lte=as_of_date).aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
+    total_payment_reversals = PaymentReceipt.objects.filter(
+        is_reversed=True,
+        reversed_at__date__lte=as_of_date
+    ).aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
     total_expenses_paid = Expense.objects.filter(date__lte=as_of_date, status=Expense.Status.PAID).aggregate(total=Sum('total_amount'))['total'] or Decimal('0.00')
     total_bills_paid = SupplierBillPayment.objects.filter(payment_date__lte=as_of_date).aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
 
     # Net Cash Position
-    cash_and_bank = max(Decimal('0.00'), total_receipts - total_expenses_paid - total_bills_paid)
+    cash_and_bank = max(Decimal('0.00'), total_receipts - total_payment_reversals - total_expenses_paid - total_bills_paid)
 
     # Accounts Receivable as of date
     ar_summary = get_ar_summary()
@@ -343,8 +348,9 @@ def get_balance_sheet(as_of_date=None):
     total_input_vat_exp = Expense.objects.filter(date__lte=as_of_date).exclude(status=Expense.Status.VOID).aggregate(total=Sum('vat_amount'))['total'] or Decimal('0.00')
     total_input_vat_bills = SupplierBill.objects.filter(issue_date__lte=as_of_date).exclude(status=SupplierBill.Status.VOID).aggregate(total=Sum('vat_amount'))['total'] or Decimal('0.00')
     net_vat_liability = max(Decimal('0.00'), total_output_vat - (total_input_vat_exp + total_input_vat_bills))
+    customer_credit_liability = get_customer_credit_liability(as_of_date)
 
-    total_liabilities = accounts_payable + net_vat_liability
+    total_liabilities = accounts_payable + net_vat_liability + customer_credit_liability
 
     # 3. Equity
     pnl_cumulative = get_profit_and_loss(start_date=date(2020, 1, 1), end_date=as_of_date)
@@ -365,6 +371,7 @@ def get_balance_sheet(as_of_date=None):
         'total_assets': total_assets,
         'accounts_payable': accounts_payable,
         'net_vat_liability': net_vat_liability,
+        'customer_credit_liability': customer_credit_liability,
         'tax_liabilities': net_vat_liability,
         'total_liabilities': total_liabilities,
         'retained_earnings': retained_earnings,
@@ -387,14 +394,26 @@ def get_cash_flow(start_date=None, end_date=None):
 
     # Opening Cash (Prior to start_date)
     prior_receipts = PaymentReceipt.objects.filter(payment_date__lt=start_date).aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
+    prior_payment_reversals = PaymentReceipt.objects.filter(
+        is_reversed=True,
+        reversed_at__date__lt=start_date
+    ).aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
     prior_expenses = Expense.objects.filter(date__lt=start_date, status=Expense.Status.PAID).aggregate(total=Sum('total_amount'))['total'] or Decimal('0.00')
     prior_bill_payments = SupplierBillPayment.objects.filter(payment_date__lt=start_date).aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
-    opening_cash = max(Decimal('0.00'), prior_receipts - prior_expenses - prior_bill_payments)
+    opening_cash = max(Decimal('0.00'), prior_receipts - prior_payment_reversals - prior_expenses - prior_bill_payments)
 
     # Cash Inflows in period
     receipts_in_period = PaymentReceipt.objects.filter(payment_date__gte=start_date, payment_date__lte=end_date)
     customer_payments = receipts_in_period.aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
     total_cash_in = customer_payments
+    payment_reversals_in_period = PaymentReceipt.objects.filter(
+        is_reversed=True,
+        reversed_at__date__gte=start_date,
+        reversed_at__date__lte=end_date
+    )
+    customer_payment_reversals = payment_reversals_in_period.aggregate(
+        total=Sum('amount_paid')
+    )['total'] or Decimal('0.00')
 
     # Cash Outflows in period
     expenses_in_period = Expense.objects.filter(date__gte=start_date, date__lte=end_date, status=Expense.Status.PAID)
@@ -403,7 +422,7 @@ def get_cash_flow(start_date=None, end_date=None):
     bill_payments_in_period = SupplierBillPayment.objects.filter(payment_date__gte=start_date, payment_date__lte=end_date)
     supplier_bill_payments = bill_payments_in_period.aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
 
-    total_cash_out = direct_expense_payments + supplier_bill_payments
+    total_cash_out = direct_expense_payments + supplier_bill_payments + customer_payment_reversals
 
     # Net Cash Movement
     net_cash_flow = total_cash_in - total_cash_out
@@ -416,6 +435,7 @@ def get_cash_flow(start_date=None, end_date=None):
         'opening_balance': opening_cash,
         'customer_payments': customer_payments,
         'cash_in_customer_payments': customer_payments,
+        'customer_payment_reversals': customer_payment_reversals,
         'total_cash_in': total_cash_in,
         'direct_expenses': direct_expense_payments,
         'cash_out_expenses': direct_expense_payments,
@@ -456,6 +476,12 @@ def get_vat_report(start_date=None, end_date=None):
         payment_date__gte=start_date,
         payment_date__lte=end_date
     ).aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
+    reversed_vat_period = PaymentReceipt.objects.filter(
+        is_reversed=True,
+        reversed_at__date__gte=start_date,
+        reversed_at__date__lte=end_date
+    ).aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
+    vat_collected_cash -= reversed_vat_period
     vat_collected_cash = (vat_collected_cash * Decimal('15.00') / Decimal('115.00')).quantize(Decimal('0.01'))
 
     # Input VAT (from Expenses)
@@ -518,6 +544,7 @@ def get_customer_statement(customer, start_date=None, end_date=None):
     """
     if isinstance(customer, int) or isinstance(customer, str):
         customer = Customer.objects.get(pk=customer)
+    from apps.billing.models import CustomerCreditAccount
 
     start_date, end_date = parse_date_range(start_date, end_date, default_days=60)
 
@@ -531,8 +558,13 @@ def get_customer_statement(customer, start_date=None, end_date=None):
         customer=customer,
         payment_date__lt=start_date
     ).aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
+    prior_reversals = PaymentReceipt.objects.filter(
+        customer=customer,
+        is_reversed=True,
+        reversed_at__date__lt=start_date
+    ).aggregate(total=Sum('amount_paid'))['total'] or Decimal('0.00')
 
-    opening_balance = prior_invoices - prior_payments
+    opening_balance = prior_invoices - prior_payments + prior_reversals
 
     # 2. Transactions within date range
     invoices_in_range = list(Invoice.objects.filter(
@@ -546,6 +578,12 @@ def get_customer_statement(customer, start_date=None, end_date=None):
         payment_date__gte=start_date,
         payment_date__lte=end_date
     ))
+    reversals_in_range = list(PaymentReceipt.objects.filter(
+        customer=customer,
+        is_reversed=True,
+        reversed_at__date__gte=start_date,
+        reversed_at__date__lte=end_date
+    ))
 
     # Combine into chronological timeline
     ledger_entries = []
@@ -557,6 +595,7 @@ def get_customer_statement(customer, start_date=None, end_date=None):
             'reference': inv.invoice_number,
             'debit': inv.total_amount,
             'credit': Decimal('0.00'),
+            'description': inv.notes,
             'object': inv,
         })
 
@@ -568,6 +607,19 @@ def get_customer_statement(customer, start_date=None, end_date=None):
             'reference': rcp.receipt_number,
             'debit': Decimal('0.00'),
             'credit': rcp.amount_paid,
+            'description': rcp.notes or 'Customer payment distributed across outstanding invoices.',
+            'object': rcp,
+        })
+
+    for rcp in reversals_in_range:
+        ledger_entries.append({
+            'date': timezone.localtime(rcp.reversed_at).date(),
+            'type': 'PAYMENT_REVERSAL',
+            'type_display': 'Payment Reversal',
+            'reference': rcp.receipt_number,
+            'debit': rcp.amount_paid,
+            'credit': Decimal('0.00'),
+            'description': rcp.reversal_reason,
             'object': rcp,
         })
 
@@ -582,7 +634,14 @@ def get_customer_statement(customer, start_date=None, end_date=None):
     closing_balance = current_running
 
     total_debits = sum((e['debit'] for e in ledger_entries), Decimal('0.00'))
+    total_invoiced = sum(
+        (e['debit'] for e in ledger_entries if e['type'] == 'INVOICE'),
+        Decimal('0.00')
+    )
     total_credits = sum((e['credit'] for e in ledger_entries), Decimal('0.00'))
+    available_credit = CustomerCreditAccount.objects.filter(
+        customer=customer
+    ).values_list('balance', flat=True).first() or Decimal('0.00')
 
     # All-time outstanding for reconciliation check
     current_ar = Invoice.objects.filter(
@@ -598,11 +657,12 @@ def get_customer_statement(customer, start_date=None, end_date=None):
         'entries': ledger_entries,
         'transactions': ledger_entries,
         'total_debits': total_debits,
-        'total_invoiced': total_debits,
+        'total_invoiced': total_invoiced,
         'total_credits': total_credits,
         'total_paid': total_credits,
         'closing_balance': closing_balance,
         'current_ar_total': current_ar,
+        'available_credit': available_credit,
     }
 
 

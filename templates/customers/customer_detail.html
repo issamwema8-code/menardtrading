@@ -63,7 +63,7 @@
   <!-- ============================================================ -->
   <!-- 2. FINANCIAL METRICS OVERVIEW                                -->
   <!-- ============================================================ -->
-  <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+  <div class="grid grid-cols-2 sm:grid-cols-5 gap-4">
     <div class="surface-card p-4">
       <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider block">Total Invoiced</span>
       <span class="text-lg font-bold text-slate-900 font-mono mt-1 block">R {{ financial_summary.total_invoiced|floatformat:2 }}</span>
@@ -83,6 +83,11 @@
       <span class="text-xs font-semibold text-amber-700 uppercase tracking-wider block">Credit Limit</span>
       <span class="text-lg font-bold text-amber-900 font-mono mt-1 block">R {{ customer.credit_limit|floatformat:2 }}</span>
       <span class="text-[11px] text-amber-600 mt-1 block">{{ customer.get_payment_terms_display }}</span>
+    </div>
+    <div class="surface-card p-4 bg-sky-50/50 border-sky-200/80">
+      <span class="text-xs font-semibold text-sky-700 uppercase tracking-wider block">Available Credit</span>
+      <span class="text-lg font-bold text-sky-900 font-mono mt-1 block">R {{ financial_summary.available_credit|floatformat:2 }}</span>
+      <span class="text-[11px] text-sky-700 mt-1 block">Automatically applied to invoices</span>
     </div>
   </div>
 

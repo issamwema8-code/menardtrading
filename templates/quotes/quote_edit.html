@@ -22,6 +22,7 @@
        notes: '{{ quote.notes|escapejs }}',
        vatRate: parseFloat('{{ quote.vat_rate|default:0.00 }}') || 0.0,
        items: {{ items_json|safe }},
+       paymentSchedule: {{ payment_schedule_json|safe }},
        addItem() {
          this.items.push({ description: '', quantity: '1.00', unit_price: '' });
        },
@@ -49,6 +50,36 @@
        formatMoney(amount) {
          const num = parseFloat(amount) || 0;
          return 'N$ ' + num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+       },
+       paymentTotal() {
+         return this.paymentSchedule.reduce((sum, row) => sum + (parseFloat(row.percentage) || 0), 0).toFixed(2);
+       },
+       addPaymentInstallment() {
+         if (this.paymentSchedule.length >= 20) return;
+         const last = this.paymentSchedule[this.paymentSchedule.length - 1];
+         const sourcePct = Math.max(2, parseFloat(last.percentage) || 100);
+         const firstShare = (sourcePct / 2).toFixed(2);
+         const secondShare = (sourcePct - parseFloat(firstShare)).toFixed(2);
+         last.percentage = firstShare;
+         if (this.paymentSchedule.length === 1 && String(last.description || '').trim().toLowerCase() === 'full payment') {
+           last.description = 'Deposit';
+         } else if (!String(last.description || '').trim()) {
+           last.description = this.paymentSchedule.length === 1 ? 'Deposit' : 'Payment stage';
+         }
+         this.paymentSchedule.push({ percentage: secondShare, description: '' });
+       },
+       removePaymentInstallment(idx) {
+         if (this.paymentSchedule.length <= 1) return;
+         this.paymentSchedule.splice(idx, 1);
+         this.rebalancePaymentSchedule();
+       },
+       rebalancePaymentSchedule() {
+         if (this.paymentSchedule.length === 1) {
+           this.paymentSchedule[0].percentage = '100.00';
+           return;
+         }
+         const committed = this.paymentSchedule.slice(0, -1).reduce((sum, row) => sum + (parseFloat(row.percentage) || 0), 0);
+         this.paymentSchedule[this.paymentSchedule.length - 1].percentage = Math.max(0, 100 - committed).toFixed(2);
        },
        init() {
          try {
@@ -243,7 +274,39 @@
       </div>
     </div>
 
-    <!-- 4. Tax / VAT Inclusion Field -->
+    <!-- 4. Payment Schedule -->
+    <div class="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <label class="form-label text-xs mb-0.5 font-bold text-slate-800">Payment Schedule</label>
+          <p class="text-[11px] text-slate-500">
+            Payment percentages must total 100%.
+            <span x-text="paymentSchedule.length === 1 ? 'Suggested: Full payment.' : 'Each payment stage creates an invoice after approval.'">Each payment stage creates an invoice after approval.</span>
+          </p>
+        </div>
+        <button type="button" @click="addPaymentInstallment()" :disabled="paymentSchedule.length >= 20"
+                class="text-xs font-bold text-[#b47828] hover:underline disabled:opacity-40">+ Add Payment</button>
+      </div>
+      <div class="space-y-2">
+        <template x-for="(row, idx) in paymentSchedule" :key="idx">
+          <div class="grid grid-cols-[110px_minmax(0,1fr)_36px] gap-2 items-center">
+            <div class="relative">
+              <input type="number" name="payment_percentages[]" step="0.01" min="0.01" max="100"
+                     x-model="row.percentage" @input="rebalancePaymentSchedule()" class="form-input text-xs pr-7 font-mono font-bold">
+              <span class="absolute right-2 inset-y-0 flex items-center text-xs text-slate-400">%</span>
+            </div>
+            <input type="text" name="payment_descriptions[]" maxlength="180" required
+                   x-model="row.description" :placeholder="idx === 0 ? 'e.g. Deposit' : 'e.g. On delivery'" class="form-input text-xs">
+            <button type="button" @click="removePaymentInstallment(idx)" :disabled="paymentSchedule.length <= 1"
+                    class="text-slate-400 hover:text-rose-600 disabled:opacity-30" title="Remove payment">X</button>
+          </div>
+        </template>
+      </div>
+      <p class="text-xs font-mono" :class="paymentTotal() === '100.00' ? 'text-emerald-600' : 'text-rose-600'"
+         x-text="'Total: ' + paymentTotal() + '%'"></p>
+    </div>
+
+    <!-- 5. Tax / VAT Inclusion Field -->
     <div class="bg-amber-50/50 p-4 rounded-2xl border border-amber-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
         <label class="form-label text-xs mb-0.5 font-bold text-slate-800 flex items-center gap-1.5">

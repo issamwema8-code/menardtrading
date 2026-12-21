@@ -314,7 +314,9 @@ class CustomerDetailView(PermissionRequiredMixin, View):
         
         quotations = customer.quotations.select_related('purchase_order').order_by('-created_at')[:30]
         invoices = customer.invoices.select_related('job').prefetch_related('receipts').order_by('-created_at')[:30]
-        receipts = customer.payment_receipts.select_related('invoice').order_by('-created_at')[:30]
+        receipts = customer.payment_receipts.select_related('invoice').prefetch_related(
+            'allocations__invoice'
+        ).order_by('-created_at')[:30]
         jobs = customer.logistics_jobs.order_by('-created_at')[:30]
         purchase_orders = customer.purchase_orders.order_by('-created_at')[:30]
         financial_summary = customer.get_financial_summary()
@@ -328,6 +330,7 @@ class CustomerDetailView(PermissionRequiredMixin, View):
                     'total_paid': float(financial_summary['total_paid']),
                     'total_balance_due': float(financial_summary['total_balance_due']),
                     'credit_limit': float(financial_summary['credit_limit']),
+                    'available_credit': float(financial_summary['available_credit']),
                     'invoices_count': financial_summary['invoices_count'],
                     'unpaid_invoices_count': financial_summary['unpaid_invoices_count'],
                     'quotations_count': financial_summary['quotations_count'],

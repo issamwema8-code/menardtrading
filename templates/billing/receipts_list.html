@@ -6,6 +6,7 @@
 <div class="space-y-6" x-data="{
   searchQuery: '',
   methodFilter: 'ALL',
+  activeModal: null,
   matches(rcpNum, customerName, customerEmail, invNum, txRef, method) {
     const q = this.searchQuery.toLowerCase().trim();
     const matchSearch = !q || 
@@ -136,13 +137,26 @@
 
             <td class="table-body-cell whitespace-nowrap">
               <span class="font-bold text-slate-900 font-mono">{{ rcp.receipt_number }}</span>
+              {% if rcp.is_reversed %}
+              <span class="block text-[10px] font-bold uppercase text-rose-600" title="{{ rcp.reversal_reason }}">Reversed</span>
+              {% endif %}
             </td>
             <td class="table-body-cell whitespace-nowrap">
               <span class="font-semibold text-slate-900 block truncate max-w-[220px]" title="{{ rcp.customer.company_name }}">{{ rcp.customer.company_name }}</span>
               <span class="text-xs text-slate-500 font-mono block truncate max-w-[220px]" title="{{ rcp.customer.email }}">{{ rcp.customer.email }}</span>
             </td>
             <td class="table-body-cell whitespace-nowrap">
+              {% for allocation in rcp.allocations.all %}
+              <span class="badge badge-slate text-[11px] font-mono">{{ allocation.invoice.invoice_number }}</span>
+              {% empty %}
+              {% if rcp.allocation_based and rcp.credit_lot %}
+              <span class="badge badge-slate text-[11px]">Client credit</span>
+              {% elif rcp.invoice %}
               <span class="badge badge-slate text-[11px] font-mono">{{ rcp.invoice.invoice_number }}</span>
+              {% else %}
+              <span class="badge badge-slate text-[11px]">Client credit</span>
+              {% endif %}
+              {% endfor %}
             </td>
             <td class="table-body-cell whitespace-nowrap text-right">
               <span class="font-black text-emerald-600 font-mono text-sm">N$ {{ rcp.amount_paid|money }}</span>
@@ -166,9 +180,34 @@
                   <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
                   <span>PDF</span>
                 </a>
+                {% if can_record_payments and not rcp.is_reversed %}
+                <button type="button" @click="activeModal = 'reverse_modal_{{ rcp.id }}'" class="btn-outline text-xs px-2.5 py-1.5 whitespace-nowrap text-rose-700 hover:bg-rose-50" title="Reverse payment">
+                  Reverse
+                </button>
+                {% endif %}
               </div>
             </td>
           </tr>
+          {% if can_record_payments and not rcp.is_reversed %}
+          <div x-show="activeModal === 'reverse_modal_{{ rcp.id }}'" style="display: none;" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" x-cloak>
+            <div @click.away="activeModal = null" class="bg-white rounded-2xl p-5 max-w-md w-full shadow-2xl space-y-4">
+              <div>
+                <h3 class="font-bold text-slate-900">Reverse Payment</h3>
+                <p class="text-xs text-slate-500 mt-1">{{ rcp.receipt_number }} · N$ {{ rcp.amount_paid|money }}</p>
+                <p class="text-xs text-rose-700 mt-2">This will reopen the invoices paid by this receipt and remove any unused credit from this payment.</p>
+              </div>
+              <form method="POST" action="{% url 'reverse_payment_action' rcp.id %}" class="space-y-3">
+                {% csrf_token %}
+                <label class="form-label">Reason for reversal <span class="text-rose-500">*</span></label>
+                <textarea name="reversal_reason" rows="3" required maxlength="1000" class="form-input" placeholder="e.g. Duplicate bank payment entry"></textarea>
+                <div class="flex justify-end gap-2">
+                  <button type="button" @click="activeModal = null" class="btn-secondary">Cancel</button>
+                  <button type="submit" class="btn-primary bg-rose-600 hover:bg-rose-700">Reverse Payment</button>
+                </div>
+              </form>
+            </div>
+          </div>
+          {% endif %}
           {% empty %}
           <tr>
             <td colspan="9" class="px-6 py-14 text-center">

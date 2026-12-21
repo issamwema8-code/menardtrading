@@ -2,7 +2,12 @@ import logging
 from decimal import Decimal
 from django.core.management.base import BaseCommand
 from django.utils import timezone
-from apps.billing.models import Invoice, PaymentReceipt
+from apps.billing.models import (
+    CustomerCreditApplication,
+    Invoice,
+    PaymentAllocation,
+    PaymentReceipt,
+)
 from apps.logistics.models import LogisticsJob
 
 logger = logging.getLogger(__name__)
@@ -62,10 +67,38 @@ class Command(BaseCommand):
             if invoice_num and paid_override is not None:
                 new_paid_val = Decimal(str(paid_override).strip())
                 receipt = inv.receipts.order_by('id').first()
+                if not receipt:
+                    receipt = PaymentAllocation.objects.filter(
+                        invoice=inv,
+                        receipt__is_reversed=False
+                    ).select_related('receipt').values_list('receipt', flat=True).first()
+                    if receipt:
+                        receipt = PaymentReceipt.objects.get(pk=receipt)
                 if receipt:
                     if not dry_run:
-                        receipt.amount_paid = new_paid_val
-                        receipt.save()
+                        if receipt.allocation_based:
+                            allocation = receipt.allocations.filter(invoice=inv).first()
+                            if allocation:
+                                allocation.amount = new_paid_val
+                                allocation.save(update_fields=['amount'])
+                            elif new_paid_val > Decimal('0.00'):
+                                PaymentAllocation.objects.create(
+                                    receipt=receipt,
+                                    invoice=inv,
+                                    amount=new_paid_val
+                                )
+                            credit_lot = getattr(receipt, 'credit_lot', None)
+                            allocated_total = sum(
+                                receipt.allocations.values_list('amount', flat=True),
+                                Decimal('0.00')
+                            )
+                            receipt.amount_paid = allocated_total + (
+                                credit_lot.original_amount if credit_lot else Decimal('0.00')
+                            )
+                            receipt.save(update_fields=['amount_paid'])
+                        else:
+                            receipt.amount_paid = new_paid_val
+                            receipt.save()
                     self.stdout.write(self.style.WARNING(f"  -> Adjusted Receipt #{receipt.receipt_number} amount to N$ {new_paid_val:,.2f}"))
                 elif new_paid_val > Decimal('0.00'):
                     if not dry_run:
@@ -80,7 +113,27 @@ class Command(BaseCommand):
                     self.stdout.write(self.style.WARNING(f"  -> Created Adjustment Receipt of N$ {new_paid_val:,.2f}"))
 
             # Calculate actual sum of all receipts
-            actual_paid = sum((rcp.amount_paid for rcp in inv.receipts.all()), Decimal('0.00'))
+            actual_paid = (
+                sum(
+                    inv.payment_allocations.filter(receipt__is_reversed=False)
+                    .values_list('amount', flat=True),
+                    Decimal('0.00')
+                )
+                + sum(
+                    inv.credit_applications.filter(
+                        is_reversed=False,
+                        credit_lot__is_voided=False
+                    ).values_list('amount', flat=True),
+                    Decimal('0.00')
+                )
+                + sum(
+                    inv.receipts.filter(
+                        allocation_based=False,
+                        is_reversed=False
+                    ).values_list('amount_paid', flat=True),
+                    Decimal('0.00')
+                )
+            )
             
             # Recalculate line items & totals
             if inv.line_items.exists():

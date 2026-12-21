@@ -1,4 +1,5 @@
 from decimal import Decimal
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 from apps.customers.models import Customer
@@ -186,7 +187,25 @@ class Invoice(models.Model):
                 self.subtotal = self.total_amount
                 self.vat_amount = Decimal('0.00')
 
-        total_paid = sum((rcp.amount_paid for rcp in self.receipts.all()), Decimal('0.00'))
+        allocated_payments = PaymentAllocation.objects.filter(
+            invoice=self,
+            receipt__is_reversed=False
+        ).values_list('amount', flat=True)
+        legacy_payments = PaymentReceipt.objects.filter(
+            invoice=self,
+            allocation_based=False,
+            is_reversed=False
+        ).values_list('amount_paid', flat=True)
+        applied_credits = CustomerCreditApplication.objects.filter(
+            invoice=self,
+            is_reversed=False,
+            credit_lot__is_voided=False
+        ).values_list('amount', flat=True)
+        total_paid = (
+            sum(allocated_payments, Decimal('0.00'))
+            + sum(legacy_payments, Decimal('0.00'))
+            + sum(applied_credits, Decimal('0.00'))
+        )
         self.amount_paid = total_paid
         self.balance_due = max(Decimal('0.00'), self.total_amount - self.amount_paid)
         if self.amount_paid >= self.total_amount and self.total_amount > Decimal('0.00'):
@@ -249,8 +268,10 @@ class PaymentReceipt(models.Model):
     )
     invoice = models.ForeignKey(
         Invoice,
-        on_delete=models.CASCADE,
-        related_name='receipts'
+        on_delete=models.SET_NULL,
+        related_name='receipts',
+        null=True,
+        blank=True
     )
     customer = models.ForeignKey(
         Customer,
@@ -267,6 +288,20 @@ class PaymentReceipt(models.Model):
     transaction_reference = models.CharField(max_length=100, help_text="e.g. Bank Statement Reference or POP Code")
     receipt_pdf = models.FileField(upload_to='receipts/%Y/%m/', null=True, blank=True)
     notes = models.TextField(blank=True)
+    allocation_based = models.BooleanField(
+        default=False,
+        help_text='Payment amount is distributed through PaymentAllocation records.'
+    )
+    is_reversed = models.BooleanField(default=False, db_index=True)
+    reversed_at = models.DateTimeField(null=True, blank=True)
+    reversed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='reversed_payment_receipts'
+    )
+    reversal_reason = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
@@ -276,7 +311,8 @@ class PaymentReceipt(models.Model):
 
     def __str__(self):
         from menard_core.formatters import format_money
-        return f"{self.receipt_number} - {format_money(self.amount_paid, 'R')} for {self.invoice.invoice_number}"
+        invoice_number = self.invoice.invoice_number if self.invoice else 'Customer account'
+        return f"{self.receipt_number} - {format_money(self.amount_paid, 'R')} for {invoice_number}"
 
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
@@ -284,7 +320,81 @@ class PaymentReceipt(models.Model):
             self.invoice.recalculate_totals()
 
     def delete(self, *args, **kwargs):
-        inv = self.invoice
+        invoice_ids = set(self.allocations.values_list('invoice_id', flat=True))
+        if self.invoice_id:
+            invoice_ids.add(self.invoice_id)
         super().delete(*args, **kwargs)
-        if inv:
-            inv.recalculate_totals()
+        for invoice in Invoice.objects.filter(pk__in=invoice_ids):
+            invoice.recalculate_totals()
+
+
+class PaymentAllocation(models.Model):
+    """Records the invoice portion of a customer payment receipt."""
+    receipt = models.ForeignKey(
+        PaymentReceipt,
+        on_delete=models.CASCADE,
+        related_name='allocations'
+    )
+    invoice = models.ForeignKey(
+        Invoice,
+        on_delete=models.CASCADE,
+        related_name='payment_allocations'
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['invoice__issue_date', 'invoice_id', 'id']
+
+
+class CustomerCreditAccount(models.Model):
+    """Available customer credit created by overpayments."""
+    customer = models.OneToOneField(
+        Customer,
+        on_delete=models.CASCADE,
+        related_name='credit_account'
+    )
+    balance = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.customer.company_name} credit: {self.balance}"
+
+
+class CustomerCreditLot(models.Model):
+    """A traceable portion of client credit originating from one payment."""
+    account = models.ForeignKey(
+        CustomerCreditAccount,
+        on_delete=models.CASCADE,
+        related_name='lots'
+    )
+    source_receipt = models.OneToOneField(
+        PaymentReceipt,
+        on_delete=models.PROTECT,
+        related_name='credit_lot'
+    )
+    original_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    remaining_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    is_voided = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+
+class CustomerCreditApplication(models.Model):
+    """Tracks credit applied to an invoice so reversing its source payment can unwind it."""
+    credit_lot = models.ForeignKey(
+        CustomerCreditLot,
+        on_delete=models.PROTECT,
+        related_name='applications'
+    )
+    invoice = models.ForeignKey(
+        Invoice,
+        on_delete=models.CASCADE,
+        related_name='credit_applications'
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    is_reversed = models.BooleanField(default=False, db_index=True)
+    reversed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']

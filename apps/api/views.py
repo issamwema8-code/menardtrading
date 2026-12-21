@@ -4,6 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.authtoken.models import Token
+from rest_framework.exceptions import MethodNotAllowed, ValidationError
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
 
@@ -14,6 +15,7 @@ from apps.orders.models import PurchaseOrder
 from apps.quotes.models import Quotation
 from apps.logistics.models import LogisticsJob
 from apps.billing.models import Invoice, PaymentReceipt
+from apps.billing.payment_services import apply_customer_credit, record_customer_payment
 from apps.orders.services import process_inbound_purchase_order
 
 from .serializers import (
@@ -207,9 +209,44 @@ class InvoiceViewSet(viewsets.ModelViewSet):
     permission_classes = [HasGranularPermission]
     permission_module = 'invoices'
 
+    def perform_create(self, serializer):
+        invoice = serializer.save()
+        invoice.recalculate_totals()
+        apply_customer_credit(invoice.customer_id)
+
 
 class PaymentReceiptViewSet(viewsets.ModelViewSet):
-    queryset = PaymentReceipt.objects.all()
+    queryset = PaymentReceipt.objects.select_related('customer', 'invoice').prefetch_related(
+        'allocations__invoice'
+    )
     serializer_class = PaymentReceiptSerializer
     permission_classes = [HasGranularPermission]
     permission_module = 'receipts'
+
+    def perform_create(self, serializer):
+        data = serializer.validated_data
+        invoice = data.get('invoice')
+        if not invoice:
+            raise ValidationError({'invoice': 'Select an invoice for the payment.'})
+        customer = data.get('customer') or invoice.customer
+        if customer.pk != invoice.customer_id:
+            raise ValidationError({'customer': 'The customer must match the selected invoice.'})
+
+        receipt, _ = record_customer_payment(
+            invoice_id=invoice.pk,
+            amount=data['amount_paid'],
+            payment_method=data.get('payment_method', PaymentReceipt.PaymentMethod.EFT),
+            transaction_reference=data['transaction_reference'],
+            notes=data.get('notes', ''),
+            payment_date=data.get('payment_date')
+        )
+        serializer.instance = receipt
+
+    def update(self, request, *args, **kwargs):
+        raise MethodNotAllowed('PUT', detail='Payment receipts are immutable; reverse the receipt instead.')
+
+    def partial_update(self, request, *args, **kwargs):
+        raise MethodNotAllowed('PATCH', detail='Payment receipts are immutable; reverse the receipt instead.')
+
+    def destroy(self, request, *args, **kwargs):
+        raise MethodNotAllowed('DELETE', detail='Payment receipts are immutable; reverse the receipt instead.')
