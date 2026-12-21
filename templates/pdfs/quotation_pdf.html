@@ -15,7 +15,6 @@
       line-height: 1.45;
       margin: 0;
       padding: 0;
-      background-color: #ffffff;
     }
     .header-table {
       width: 100%;
@@ -238,6 +237,7 @@
 </head>
 <body>
 <div class="doc-page-wrapper">
+  {% if not summary_only %}
   <div class="doc-content-body">
   <!-- Header -->
   <table class="header-table">
@@ -362,7 +362,9 @@
     </tbody>
   </table>
   </div> <!-- end .doc-content-body -->
+  {% endif %}
 
+  {% if not hide_summary %}
   <!-- Bottom Split: Terms & Approvals (Left) vs Summary Totals (Right) -->
   <div class="doc-bottom-section">
     <table class="footer-split-table">
@@ -418,6 +420,7 @@
     </table>
 
   </div> <!-- end .doc-bottom-section -->
+  {% endif %}
 
 </div> <!-- end .doc-page-wrapper -->
 

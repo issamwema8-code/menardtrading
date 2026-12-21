@@ -1,8 +1,10 @@
 from decimal import Decimal
+from io import BytesIO
 from django.test import TestCase, Client
 from django.urls import reverse
 from django.contrib.auth import get_user_model
 from django.utils import timezone
+from pypdf import PdfReader
 import datetime
 
 from apps.accounts.models import CompanySettings, Role, SystemPermission, AuditLog
@@ -204,9 +206,16 @@ class CompanySettingsTestCase(TestCase):
         quote_url = reverse('quote_preview', kwargs={'pk': self.quote.id})
         response = self.client.get(quote_url)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'MENARD EXPEDITED FREIGHT CC')
-        self.assertContains(response, 'SWIFT RELIABLE TRANSIT')
-        self.assertContains(response, 'Namibia Mining Logistics Ltd')
+        self.assertContains(response, reverse('quote_pdf_preview', kwargs={'pk': self.quote.id}))
+        quote_pdf_response = self.client.get(reverse('quote_pdf_preview', kwargs={'pk': self.quote.id}))
+        self.assertEqual(quote_pdf_response.status_code, 200)
+        quote_pdf_text = '\n'.join(
+            page.extract_text() or ''
+            for page in PdfReader(BytesIO(quote_pdf_response.content)).pages
+        )
+        self.assertIn('MENARD EXPEDITED FREIGHT CC', quote_pdf_text)
+        self.assertIn('SWIFT RELIABLE TRANSIT', quote_pdf_text)
+        self.assertIn('Namibia Mining Logistics Ltd', quote_pdf_text)
 
         # 3. Receipt Preview
         rcp_url = reverse('receipt_preview', kwargs={'pk': self.receipt.id})

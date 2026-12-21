@@ -105,16 +105,86 @@ def _add_quotation_footer(pdf_bytes, branding):
     return output.getvalue()
 
 
+def _add_quotation_summary(pdf_bytes, summary_pdf_bytes):
+    import pdfplumber
+
+    content_reader = PdfReader(io.BytesIO(pdf_bytes))
+    summary_reader = PdfReader(io.BytesIO(summary_pdf_bytes))
+    if not content_reader.pages or not summary_reader.pages:
+        raise ValueError('Quotation content and summary must both render to at least one PDF page.')
+
+    if len(summary_reader.pages) > 1:
+        writer = PdfWriter()
+        for page in content_reader.pages:
+            writer.add_page(page)
+        for page in summary_reader.pages:
+            writer.add_page(page)
+        output = io.BytesIO()
+        writer.write(output)
+        return output.getvalue()
+
+    page_width = float(content_reader.pages[-1].mediabox.width)
+    page_height = float(content_reader.pages[-1].mediabox.height)
+    summary_page = summary_reader.pages[0]
+
+    with pdfplumber.open(io.BytesIO(summary_pdf_bytes)) as summary_document:
+        summary_words = summary_document.pages[0].extract_words()
+        if not summary_words:
+            raise ValueError('Quotation summary rendered without any text.')
+        summary_top = min(word['top'] for word in summary_words)
+        summary_bottom = max(word['bottom'] for word in summary_words)
+        summary_height = summary_bottom - summary_top
+        summary_bottom_from_page_edge = page_height - summary_bottom
+
+    target_bottom = 100
+    gap = 14
+    summary_top_from_page_edge = target_bottom + summary_height
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as content_document:
+        content_words = content_document.pages[-1].extract_words()
+        content_bottom_from_page_edge = (
+            page_height - max(word['bottom'] for word in content_words)
+            if content_words else page_height
+        )
+
+    pages = list(content_reader.pages)
+    if content_bottom_from_page_edge < summary_top_from_page_edge + gap:
+        blank_writer = PdfWriter()
+        summary_target = blank_writer.add_blank_page(width=page_width, height=page_height)
+        pages.append(summary_target)
+    else:
+        summary_target = pages[-1]
+
+    summary_target.merge_translated_page(
+        summary_page,
+        tx=0,
+        ty=target_bottom - summary_bottom_from_page_edge,
+    )
+    writer = PdfWriter()
+    for page in pages:
+        writer.add_page(page)
+    output = io.BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
 def generate_quotation_pdf(quotation) -> bytes:
     """
     Generates and saves the PDF file for a Quotation.
     """
     branding = _get_company_branding()
+    context = {'quote': quotation, 'branding': branding, 'company': branding}
     pdf_bytes = render_html_to_pdf_bytes(
         'pdfs/quotation_pdf.html',
-        {'quote': quotation, 'branding': branding, 'company': branding},
+        {**context, 'hide_summary': True},
     )
     if pdf_bytes:
+        summary_pdf_bytes = render_html_to_pdf_bytes(
+            'pdfs/quotation_pdf.html',
+            {**context, 'summary_only': True},
+        )
+        if not summary_pdf_bytes:
+            raise RuntimeError('Quotation summary PDF generation failed.')
+        pdf_bytes = _add_quotation_summary(pdf_bytes, summary_pdf_bytes)
         pdf_bytes = _add_quotation_footer(pdf_bytes, branding)
         filename = f"{quotation.quote_number}.pdf"
         quotation.quote_pdf.save(filename, ContentFile(pdf_bytes), save=True)

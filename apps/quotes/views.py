@@ -2,7 +2,7 @@ import re
 import logging
 from decimal import Decimal
 from django.shortcuts import render, get_object_or_404, redirect
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse, HttpResponseServerError, JsonResponse
 from django.utils import timezone
 from django.views import View
 from django.contrib import messages
@@ -357,6 +357,21 @@ class QuotationPreviewView(PermissionRequiredMixin, View):
             'quote': quote,
             'active_tab': 'quotes'
         })
+
+
+class QuotationPDFPreviewView(PermissionRequiredMixin, View):
+    permission_required = 'quotations.view'
+
+    def get(self, request, pk):
+        quote = get_object_or_404(Quotation, pk=pk)
+        pdf_bytes = generate_quotation_pdf(quote)
+        if not pdf_bytes:
+            logger.error("PDF generation failed for quotation preview %s", quote.quote_number)
+            return HttpResponseServerError('Unable to generate the quotation PDF preview.')
+
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
+        response['Content-Disposition'] = f'inline; filename="{quote.quote_number}.pdf"'
+        return response
 
 
 class QuotationDataAPIView(PermissionRequiredMixin, View):

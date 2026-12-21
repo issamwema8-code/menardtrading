@@ -170,8 +170,21 @@ class DocumentDesignSystemTestCase(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'QT-2026-TEST01')
-        self.assertContains(response, 'Heavy Machinery Transport')
-        self.assertContains(response, 'MENARD TRADING CC')
+        self.assertContains(response, reverse('quote_pdf_preview', kwargs={'pk': self.quote.id}))
+
+        preview_pdf = self.client.get(reverse('quote_pdf_preview', kwargs={'pk': self.quote.id}))
+        self.assertEqual(preview_pdf.status_code, 200)
+        self.assertEqual(preview_pdf['Content-Type'], 'application/pdf')
+        preview_pages = PdfReader(BytesIO(preview_pdf.content)).pages
+        self.assertIn('Heavy Machinery Transport', preview_pages[0].extract_text())
+
+        download_pdf = self.client.get(reverse('quote_pdf_download', kwargs={'pk': self.quote.id}))
+        download_pages = PdfReader(BytesIO(download_pdf.content)).pages
+        self.assertEqual(len(preview_pages), len(download_pages))
+        self.assertEqual(
+            [page.extract_text() for page in preview_pages],
+            [page.extract_text() for page in download_pages],
+        )
 
     def test_quote_edit_serialized_state_is_escaped_in_html_attributes(self):
         response = self.client.get(reverse('update_quotation', kwargs={'pk': self.quote.pk}))
@@ -218,11 +231,26 @@ class DocumentDesignSystemTestCase(TestCase):
                 'The branded footer should be positioned at the bottom of the final page.'
             )
 
+    def _assert_quotation_summary_near_page_bottom(self, pdf_bytes):
+        with pdfplumber.open(BytesIO(pdf_bytes)) as document:
+            last_page = document.pages[-1]
+            terms_words = [
+                word for word in last_page.extract_words()
+                if word['text'] == 'TRANSPORT'
+            ]
+            self.assertTrue(terms_words, 'The quotation terms should appear on the final page.')
+            self.assertGreater(
+                terms_words[0]['top'],
+                last_page.height - 250,
+                'The terms and totals block should be positioned near the bottom of the final page.'
+            )
+
     def test_single_page_quotation_footer_stays_at_page_bottom(self):
         pdf_bytes = generate_quotation_pdf(self.quote)
         reader = PdfReader(BytesIO(pdf_bytes))
 
         self.assertEqual(len(reader.pages), 1)
+        self._assert_quotation_summary_near_page_bottom(pdf_bytes)
         self._assert_quotation_footer_at_page_bottom(pdf_bytes)
 
     def test_long_quotation_pdf_keeps_totals_after_all_line_items(self):
@@ -257,6 +285,7 @@ class DocumentDesignSystemTestCase(TestCase):
                 page_text[totals_page].index('TRANSPORT TERMS & SCOPE')
             )
 
+        self._assert_quotation_summary_near_page_bottom(pdf_bytes)
         self._assert_quotation_footer_at_page_bottom(pdf_bytes)
 
     def test_receipt_preview_view(self):
