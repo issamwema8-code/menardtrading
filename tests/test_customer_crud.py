@@ -89,6 +89,10 @@ class CustomerCRUDTests(TestCase):
         self.assertContains(res, 'data-company="Alpha Logistics"')
         self.assertContains(res, reverse('customer_detail', args=[c1.pk]))
         self.assertEqual(res.content.decode().count('<tr data-client-row'), 2)
+        self.assertNotContains(res, '>Payment Terms</th>')
+        self.assertNotContains(res, '>VAT Number</th>')
+        self.assertNotContains(res, '>Address</th>')
+        self.assertNotContains(res, 'client-terms-filter')
 
         html_filtered = self.client.get(reverse('customers_list'), {'q': 'Alpha'})
         self.assertContains(html_filtered, 'Alpha Logistics')

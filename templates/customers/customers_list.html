@@ -5,7 +5,6 @@
 {% block content %}
 <div class="space-y-6" x-data="{
   searchQuery: '',
-  termsFilter: 'ALL',
   matches(row) {
     const data = row.dataset;
     const query = this.searchQuery.toLowerCase().trim();
@@ -17,17 +16,16 @@
       data.vat,
       data.trading
     ].some(value => (value || '').toLowerCase().includes(query));
-    return matchesSearch && (this.termsFilter === 'ALL' || data.paymentTerms === this.termsFilter);
+    return matchesSearch;
   },
-  visibleClientCount() {
-    return Array.from(this.$el.querySelectorAll('[data-client-row]')).filter(row => this.matches(row)).length;
+  visibleClientCount(root) {
+    return Array.from(root.querySelectorAll('[data-client-row]')).filter(row => this.matches(row)).length;
   },
   get activeFilterCount() {
-    return (this.searchQuery.trim() ? 1 : 0) + (this.termsFilter !== 'ALL' ? 1 : 0);
+    return this.searchQuery.trim() ? 1 : 0;
   },
   clearFilters() {
     this.searchQuery = '';
-    this.termsFilter = 'ALL';
   }
 }">
 
@@ -40,14 +38,14 @@
         <div class="flex items-center gap-2.5">
           <h1 class="page-title">Clients</h1>
           <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200/80 font-mono">
-            <span x-text="visibleClientCount()">{{ customers|length }}</span> Account<span x-text="visibleClientCount() === 1 ? '' : 's'">{% if customers|length != 1 %}s{% endif %}</span>
+            <span x-text="visibleClientCount($root)">{{ customers|length }}</span> Account<span x-text="visibleClientCount($root) === 1 ? '' : 's'">{% if customers|length != 1 %}s{% endif %}</span>
           </span>
           {% if show_archived %}
           <span class="badge badge-gold text-[11px]">Archived View</span>
           {% endif %}
         </div>
         <p class="page-description max-w-2xl">
-          Manage your client accounts, billing profiles, contact details, and payment terms across Menard Trading CC.
+          Manage your client accounts, billing profiles, and contact details across Menard Trading CC.
         </p>
       </div>
 
@@ -78,13 +76,13 @@
   <!-- ============================================================ -->
   <div class="table-container">
     
-    <!-- Table Toolbar: Search, Payment Terms Filter & Clear -->
+    <!-- Table Toolbar: Search & Clear -->
     <div class="p-4 border-b border-slate-200/80 bg-slate-50/50 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
       <div>
         <h3 class="text-sm font-bold text-slate-900">
           {% if show_archived %}Archived Client Directory{% else %}Active Client Directory{% endif %}
         </h3>
-        <p class="text-xs text-slate-500">Default payment terms and contact details auto-populated into quotes & invoices</p>
+        <p class="text-xs text-slate-500">Client contact details auto-populated into quotes & invoices</p>
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
@@ -111,14 +109,6 @@
           </button>
         </div>
 
-        <!-- Payment Terms Filter -->
-        <select x-model="termsFilter" class="form-input text-xs py-1.5 w-auto" id="client-terms-filter">
-          <option value="ALL">All Payment Terms</option>
-          {% for t in global_payment_terms %}
-          <option value="{{ t.code }}">{{ t.name }}</option>
-          {% endfor %}
-        </select>
-
         <!-- Clear Filters Button -->
         <button 
           type="button" 
@@ -134,7 +124,7 @@
 
     <!-- Responsive Table -->
     <div class="overflow-x-auto">
-      <table class="w-full text-left border-collapse min-w-[1050px]">
+      <table class="w-full text-left border-collapse min-w-[970px]">
         <thead>
           <tr class="border-b border-slate-200 bg-slate-50/75 text-xs font-semibold text-slate-600">
             <th class="table-header-cell w-14 text-center">S/No.</th>
@@ -142,9 +132,6 @@
             <th class="table-header-cell w-[170px]">Primary Contact</th>
             <th class="table-header-cell w-[210px]">Email Address</th>
             <th class="table-header-cell w-[130px]">Phone</th>
-            <th class="table-header-cell w-[170px]">Payment Terms</th>
-            <th class="table-header-cell w-[130px]">VAT Number</th>
-            <th class="table-header-cell min-w-[190px]">Address</th>
             <th class="table-header-cell w-[180px] text-right pr-6">Actions</th>
           </tr>
         </thead>
@@ -157,7 +144,6 @@
                 data-phone="{{ cust.phone }}"
                 data-vat="{{ cust.vat_number }}"
                 data-trading="{{ cust.trading_name }}"
-                data-payment-terms="{{ cust.payment_terms }}"
                 x-show="matches($el)"
                 class="table-body-row hover:bg-slate-50/80 transition-colors">
               <!-- S/No. -->
@@ -189,21 +175,6 @@
               <!-- Phone -->
               <td class="table-body-cell whitespace-nowrap">
                 <span class="text-xs text-slate-600 font-mono">{{ cust.phone|default:"-" }}</span>
-              </td>
-
-              <!-- Payment Terms -->
-              <td class="table-body-cell whitespace-nowrap">
-                <span class="badge badge-gold text-[11px]">{{ cust.get_payment_terms_display }}</span>
-              </td>
-
-              <!-- VAT Number -->
-              <td class="table-body-cell whitespace-nowrap">
-                <span class="font-mono text-xs text-slate-600">{{ cust.vat_number|default:"-" }}</span>
-              </td>
-
-              <!-- Address -->
-              <td class="table-body-cell whitespace-nowrap">
-                <span class="text-xs text-slate-500 truncate block max-w-[240px]" title="{{ cust.display_address|default:cust.physical_address|default:'-' }}">{{ cust.display_address|default:cust.physical_address|default:"-" }}</span>
               </td>
 
               <!-- Actions -->
@@ -245,14 +216,14 @@
           {% endfor %}
 
           <!-- Empty State -->
-          <tr x-show="visibleClientCount() === 0" {% if customers %}style="display: none;"{% endif %}>
-            <td colspan="9" class="px-6 py-14 text-center">
+          <tr x-show="visibleClientCount($root) === 0" {% if customers %}style="display: none;"{% endif %}>
+            <td colspan="6" class="px-6 py-14 text-center">
               <div class="max-w-sm mx-auto space-y-3">
                 <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
                   <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
                 </div>
-                <h4 class="text-sm font-bold text-slate-800" x-text="searchQuery || termsFilter !== 'ALL' ? 'No matching clients found' : 'No clients found'">{% if customers %}No matching clients found{% else %}No clients found{% endif %}</h4>
-                <p class="text-xs text-slate-500" x-text="searchQuery || termsFilter !== 'ALL' ? 'Try adjusting your search query or payment terms filter.' : 'Click Add Client above to register your first client account.'">{% if customers %}Try adjusting your search query or payment terms filter.{% else %}Click Add Client above to register your first client account.{% endif %}</p>
+                <h4 class="text-sm font-bold text-slate-800" x-text="searchQuery ? 'No matching clients found' : 'No clients found'">{% if customers %}No matching clients found{% else %}No clients found{% endif %}</h4>
+                <p class="text-xs text-slate-500" x-text="searchQuery ? 'Try adjusting your search query.' : 'Click Add Client above to register your first client account.'">{% if customers %}Try adjusting your search query.{% else %}Click Add Client above to register your first client account.{% endif %}</p>
                 <button x-show="activeFilterCount > 0" @click="clearFilters()" class="btn-outline text-xs py-1 px-3 mt-2">Clear all filters</button>
               </div>
             </td>

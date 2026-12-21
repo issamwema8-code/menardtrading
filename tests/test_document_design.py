@@ -5,6 +5,7 @@ from django.urls import reverse
 from django.contrib.auth import get_user_model
 from django.template.loader import render_to_string
 from django.utils import timezone
+from unittest.mock import patch
 import datetime
 from pypdf import PdfReader
 import pdfplumber
@@ -148,9 +149,16 @@ class DocumentDesignSystemTestCase(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'INV-2026-TEST01')
-        self.assertContains(response, 'Kalahari Trans-Logistics Ltd')
-        self.assertContains(response, 'MENARD TRADING CC')
-        self.assertContains(response, 'ALWAYS ON TIME')
+        pdf_url = reverse('invoice_pdf_download', kwargs={'pk': self.invoice.id})
+        self.assertContains(response, pdf_url)
+        pdf_response = self.client.get(pdf_url)
+        self.assertEqual(pdf_response.status_code, 200)
+        self.assertEqual(pdf_response['Content-Type'], 'application/pdf')
+        self.assertEqual(pdf_response['X-Frame-Options'], 'SAMEORIGIN')
+        pdf_text = '\n'.join(page.extract_text() or '' for page in PdfReader(BytesIO(pdf_response.content)).pages)
+        self.assertIn('Kalahari Trans-Logistics Ltd', pdf_text)
+        self.assertIn('MENARD TRADING CC', pdf_text)
+        self.assertIn('ALWAYS ON TIME', pdf_text)
         self.assertContains(response, 'Print')
         self.assertContains(response, 'Download PDF')
 
@@ -170,15 +178,17 @@ class DocumentDesignSystemTestCase(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'QT-2026-TEST01')
-        self.assertContains(response, reverse('quote_pdf_preview', kwargs={'pk': self.quote.id}))
+        pdf_url = reverse('quote_pdf_download', kwargs={'pk': self.quote.id})
+        self.assertContains(response, pdf_url)
 
-        preview_pdf = self.client.get(reverse('quote_pdf_preview', kwargs={'pk': self.quote.id}))
+        preview_pdf = self.client.get(pdf_url)
         self.assertEqual(preview_pdf.status_code, 200)
         self.assertEqual(preview_pdf['Content-Type'], 'application/pdf')
+        self.assertEqual(preview_pdf['X-Frame-Options'], 'SAMEORIGIN')
         preview_pages = PdfReader(BytesIO(preview_pdf.content)).pages
         self.assertIn('Heavy Machinery Transport', preview_pages[0].extract_text())
 
-        download_pdf = self.client.get(reverse('quote_pdf_download', kwargs={'pk': self.quote.id}))
+        download_pdf = self.client.get(pdf_url)
         download_pages = PdfReader(BytesIO(download_pdf.content)).pages
         self.assertEqual(len(preview_pages), len(download_pages))
         self.assertEqual(
@@ -253,6 +263,26 @@ class DocumentDesignSystemTestCase(TestCase):
         self._assert_quotation_summary_near_page_bottom(pdf_bytes)
         self._assert_quotation_footer_at_page_bottom(pdf_bytes)
 
+    def test_invoice_and_quotation_amount_values_stay_on_one_line(self):
+        documents = [
+            (generate_quotation_pdf(self.quote), '16,000.00'),
+            (generate_invoice_pdf(self.invoice), '10,000.00'),
+        ]
+        for pdf_bytes, amount_text in documents:
+            with pdfplumber.open(BytesIO(pdf_bytes)) as document:
+                amount_on_one_line = any(
+                    abs(currency['top'] - amount['top']) < 2
+                    for page in document.pages
+                    for currency in page.extract_words()
+                    if currency['text'] == 'N$' and currency['x0'] > page.width * 0.7
+                    for amount in page.extract_words()
+                    if amount['text'] == amount_text and amount['x0'] > page.width * 0.7
+                )
+            self.assertTrue(
+                amount_on_one_line,
+                f'The amount {amount_text} should share a line with its currency marker.',
+            )
+
     def test_long_quotation_pdf_keeps_totals_after_all_line_items(self):
         """Long quotations should paginate without drawing totals over the item table."""
         for index in range(30):
@@ -294,8 +324,15 @@ class DocumentDesignSystemTestCase(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'RCP-2026-TEST01')
-        self.assertContains(response, 'RECEIPT')
-        self.assertContains(response, 'FNB-EFT-9928172')
+        pdf_url = reverse('receipt_pdf_download', kwargs={'pk': self.receipt.id})
+        self.assertContains(response, pdf_url)
+        pdf_response = self.client.get(pdf_url)
+        self.assertEqual(pdf_response.status_code, 200)
+        self.assertEqual(pdf_response['Content-Type'], 'application/pdf')
+        self.assertEqual(pdf_response['X-Frame-Options'], 'SAMEORIGIN')
+        pdf_text = '\n'.join(page.extract_text() or '' for page in PdfReader(BytesIO(pdf_response.content)).pages)
+        self.assertIn('RECEIPT', pdf_text)
+        self.assertIn('FNB-EFT-9928172', pdf_text)
 
     def test_receipt_pdf_download(self):
         """Test downloading the canonical Payment Receipt PDF."""
@@ -315,11 +352,77 @@ class DocumentDesignSystemTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'QT-2026-TEST01')
         self.assertContains(response, 'Approve Quotation')
-        self.assertContains(response, 'MENARD TRADING CC')
-        self.assertContains(response, 'ALWAYS ON TIME')
         self.assertContains(response, 'Client Quotation Portal')
         self.assertContains(response, 'Print')
         self.assertContains(response, 'Download PDF')
+        portal_pdf_url = reverse('quote_portal_pdf', kwargs={'token': self.quote.approval_token})
+        self.assertContains(response, portal_pdf_url)
+
+        portal_pdf_response = anon_client.get(portal_pdf_url)
+        self.assertEqual(portal_pdf_response.status_code, 200)
+        self.assertEqual(portal_pdf_response['Content-Type'], 'application/pdf')
+        self.assertEqual(portal_pdf_response['X-Frame-Options'], 'SAMEORIGIN')
+        portal_pdf_text = '\n'.join(
+            page.extract_text() or ''
+            for page in PdfReader(BytesIO(portal_pdf_response.content)).pages
+        )
+        self.assertIn('MENARD TRADING CC', portal_pdf_text)
+        self.assertIn('ALWAYS ON TIME', portal_pdf_text)
+
+    def test_customer_statement_preview_and_download_use_pdf(self):
+        query = {'start_date': '2026-01-01', 'end_date': '2026-12-31'}
+        preview_url = reverse(
+            'accounting:customer_statement_detail',
+            kwargs={'customer_id': self.customer.pk},
+        )
+        preview_response = self.client.get(preview_url, query)
+        self.assertEqual(preview_response.status_code, 200)
+
+        pdf_url = reverse(
+            'accounting:customer_statement_pdf',
+            kwargs={'customer_id': self.customer.pk},
+        )
+        self.assertContains(preview_response, pdf_url)
+        pdf_response = self.client.get(pdf_url, query)
+        self.assertEqual(pdf_response.status_code, 200)
+        self.assertEqual(pdf_response['Content-Type'], 'application/pdf')
+        self.assertEqual(pdf_response['X-Frame-Options'], 'SAMEORIGIN')
+        self.assertTrue(pdf_response.content.startswith(b'%PDF-'))
+        pdf_text = '\n'.join(page.extract_text() or '' for page in PdfReader(BytesIO(pdf_response.content)).pages)
+        self.assertIn('CLIENT STATEMENT', pdf_text)
+        self.assertIn(self.customer.company_name, pdf_text)
+
+    def test_pdf_endpoints_report_generation_failures(self):
+        routes = [
+            (
+                reverse('invoice_pdf_download', kwargs={'pk': self.invoice.pk}),
+                'apps.billing.views.generate_invoice_pdf',
+            ),
+            (
+                reverse('quote_pdf_download', kwargs={'pk': self.quote.pk}),
+                'apps.billing.views.generate_quotation_pdf',
+            ),
+            (
+                reverse('receipt_pdf_download', kwargs={'pk': self.receipt.pk}),
+                'apps.billing.views.generate_receipt_pdf',
+            ),
+            (
+                reverse('purchase_order_pdf_download', kwargs={'pk': self.po.pk}),
+                'apps.orders.views.generate_outgoing_po_pdf',
+            ),
+            (
+                reverse('quote_portal_pdf', kwargs={'token': self.quote.approval_token}),
+                'apps.quotes.views.generate_quotation_pdf',
+            ),
+            (
+                reverse('accounting:customer_statement_pdf', kwargs={'customer_id': self.customer.pk}),
+                'apps.accounting.views.render_html_to_pdf_bytes',
+            ),
+        ]
+        for url, renderer_path in routes:
+            with patch(renderer_path, return_value=None):
+                response = self.client.get(url)
+            self.assertEqual(response.status_code, 500, url)
 
     def test_direct_pdf_render_services(self):
         """Test direct PDF rendering functions in pdf_services.py."""
@@ -684,8 +787,15 @@ class DocumentDesignSystemTestCase(TestCase):
         preview_url = reverse('receipt_preview', kwargs={'pk': receipt.id})
         resp_preview = self.client.get(preview_url)
         self.assertEqual(resp_preview.status_code, 200)
-        self.assertContains(resp_preview, 'The remaining balance due on this invoice is N$ 500.00.')
-        self.assertNotContains(resp_preview, 'This invoice has been fully settled in our accounts ledger.')
+        receipt_pdf_url = reverse('receipt_pdf_download', kwargs={'pk': receipt.id})
+        self.assertContains(resp_preview, receipt_pdf_url)
+        receipt_pdf_response = self.client.get(receipt_pdf_url)
+        receipt_pdf_text = '\n'.join(
+            page.extract_text() or ''
+            for page in PdfReader(BytesIO(receipt_pdf_response.content)).pages
+        )
+        self.assertIn('The remaining balance due on this invoice is N$ 500.00.', receipt_pdf_text)
+        self.assertNotIn('This invoice has been fully settled in our accounts ledger.', receipt_pdf_text)
 
         # Now pay remaining N$ 500.00
         response2 = self.client.post(record_url, {
@@ -703,7 +813,13 @@ class DocumentDesignSystemTestCase(TestCase):
 
         receipt2 = inv.receipts.latest('created_at')
         resp_preview2 = self.client.get(reverse('receipt_preview', kwargs={'pk': receipt2.id}))
-        self.assertContains(resp_preview2, 'This invoice has been fully settled in our accounts ledger.')
+        receipt_pdf_response2 = self.client.get(reverse('receipt_pdf_download', kwargs={'pk': receipt2.id}))
+        receipt_pdf_text2 = '\n'.join(
+            page.extract_text() or ''
+            for page in PdfReader(BytesIO(receipt_pdf_response2.content)).pages
+        )
+        self.assertContains(resp_preview2, reverse('receipt_pdf_download', kwargs={'pk': receipt2.id}))
+        self.assertIn('This invoice has been fully settled in our accounts ledger.', receipt_pdf_text2)
 
 
 

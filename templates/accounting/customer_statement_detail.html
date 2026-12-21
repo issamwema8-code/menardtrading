@@ -34,6 +34,18 @@
         </div>
     </div>
 
+    <details class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <summary class="px-6 py-4 font-semibold text-slate-800 cursor-pointer">Preview PDF statement</summary>
+        <iframe
+            src="{% url 'accounting:customer_statement_pdf' customer.pk %}?start_date={{ statement.start_date|date:'Y-m-d' }}&end_date={{ statement.end_date|date:'Y-m-d' }}"
+            title="Customer statement PDF preview for {{ customer.company_name }}"
+            class="w-full bg-slate-100"
+            style="height: 80vh; min-height: 650px;"
+        >
+            <p>Your browser cannot display the PDF. <a href="{% url 'accounting:customer_statement_pdf' customer.pk %}?start_date={{ statement.start_date|date:'Y-m-d' }}&end_date={{ statement.end_date|date:'Y-m-d' }}">Open the statement PDF</a>.</p>
+        </iframe>
+    </details>
+
     <!-- Summary KPI Cards -->
     <div class="grid grid-cols-1 md:grid-cols-5 gap-4">
         <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">

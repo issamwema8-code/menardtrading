@@ -2,9 +2,11 @@ import logging
 from decimal import Decimal, InvalidOperation
 from django.conf import settings
 from django.shortcuts import render, get_object_or_404, redirect
-from django.http import HttpResponse, Http404
+from django.http import HttpResponse, Http404, HttpResponseServerError
 from django.utils import timezone
 from django.views import View
+from django.utils.decorators import method_decorator
+from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.contrib import messages
 from apps.accounts.permissions import PermissionRequiredMixin
 from apps.accounts.audit import log_audit_event
@@ -403,13 +405,17 @@ class SendReceiptEmailView(PermissionRequiredMixin, View):
 
 
 
+@method_decorator(xframe_options_sameorigin, name='dispatch')
 class InvoicePDFDownloadView(PermissionRequiredMixin, View):
     permission_required = 'invoices.download'
 
     def get(self, request, pk):
         inv = get_object_or_404(Invoice, pk=pk)
         pdf_bytes = generate_invoice_pdf(inv)
-        response = HttpResponse(pdf_bytes or (inv.invoice_pdf.read() if inv.invoice_pdf else b""), content_type='application/pdf')
+        if not pdf_bytes:
+            logger.error("PDF generation failed for invoice %s", inv.invoice_number)
+            return HttpResponseServerError('Unable to generate the invoice PDF.')
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'inline; filename="{inv.invoice_number}.pdf"'
         return response
 
@@ -437,6 +443,7 @@ class EditInvoiceReferenceView(PermissionRequiredMixin, View):
         return redirect('invoice_preview', pk=invoice.pk)
 
 
+@method_decorator(xframe_options_sameorigin, name='dispatch')
 class ReceiptPDFDownloadView(PermissionRequiredMixin, View):
     permission_required = 'receipts.download'
 
@@ -448,18 +455,25 @@ class ReceiptPDFDownloadView(PermissionRequiredMixin, View):
             pk=pk
         )
         pdf_bytes = generate_receipt_pdf(rcp)
-        response = HttpResponse(pdf_bytes or (rcp.receipt_pdf.read() if rcp.receipt_pdf else b""), content_type='application/pdf')
+        if not pdf_bytes:
+            logger.error("PDF generation failed for receipt %s", rcp.receipt_number)
+            return HttpResponseServerError('Unable to generate the receipt PDF.')
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'inline; filename="{rcp.receipt_number}.pdf"'
         return response
 
 
+@method_decorator(xframe_options_sameorigin, name='dispatch')
 class QuotationPDFDownloadView(PermissionRequiredMixin, View):
     permission_required = 'quotations.download'
 
     def get(self, request, pk):
         quote = get_object_or_404(Quotation, pk=pk)
         pdf_bytes = generate_quotation_pdf(quote)
-        response = HttpResponse(pdf_bytes or (quote.quote_pdf.read() if quote.quote_pdf else b""), content_type='application/pdf')
+        if not pdf_bytes:
+            logger.error("PDF generation failed for quotation %s", quote.quote_number)
+            return HttpResponseServerError('Unable to generate the quotation PDF.')
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'inline; filename="{quote.quote_number}.pdf"'
         return response
 

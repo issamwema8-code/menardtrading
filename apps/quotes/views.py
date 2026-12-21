@@ -4,7 +4,9 @@ from decimal import Decimal
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import HttpResponse, HttpResponseServerError, JsonResponse
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 from django.views import View
+from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.contrib import messages
 from apps.accounts.permissions import PermissionRequiredMixin
 from apps.quotes.models import Quotation
@@ -84,6 +86,20 @@ class CustomerQuotePortalView(View):
             'quote': quote,
             'active_tab': 'quotes'
         })
+
+
+@method_decorator(xframe_options_sameorigin, name='dispatch')
+class CustomerQuotePDFView(View):
+    def get(self, request, token):
+        quote = get_object_or_404(Quotation, approval_token=token)
+        pdf_bytes = generate_quotation_pdf(quote)
+        if not pdf_bytes:
+            logger.error("PDF generation failed for customer quote portal %s", quote.quote_number)
+            return HttpResponseServerError('Unable to generate the quotation PDF.')
+
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
+        response['Content-Disposition'] = f'inline; filename="{quote.quote_number}.pdf"'
+        return response
 
 
 
@@ -357,21 +373,6 @@ class QuotationPreviewView(PermissionRequiredMixin, View):
             'quote': quote,
             'active_tab': 'quotes'
         })
-
-
-class QuotationPDFPreviewView(PermissionRequiredMixin, View):
-    permission_required = 'quotations.view'
-
-    def get(self, request, pk):
-        quote = get_object_or_404(Quotation, pk=pk)
-        pdf_bytes = generate_quotation_pdf(quote)
-        if not pdf_bytes:
-            logger.error("PDF generation failed for quotation preview %s", quote.quote_number)
-            return HttpResponseServerError('Unable to generate the quotation PDF preview.')
-
-        response = HttpResponse(pdf_bytes, content_type='application/pdf')
-        response['Content-Disposition'] = f'inline; filename="{quote.quote_number}.pdf"'
-        return response
 
 
 class QuotationDataAPIView(PermissionRequiredMixin, View):

@@ -51,12 +51,12 @@
 
   <div class="overflow-hidden bg-slate-200/60 rounded-2xl border border-slate-300/80 p-2 sm:p-4">
     <iframe
-      src="{% url 'quote_pdf_preview' quote.id %}"
+      src="{% url 'quote_pdf_download' quote.id %}"
       title="Quotation {{ quote.quote_number }} PDF preview"
       class="w-full bg-white rounded-lg shadow-2xl"
       style="height: 80vh; min-height: 650px;"
     >
-      <p>Your browser cannot display the PDF. <a href="{% url 'quote_pdf_preview' quote.id %}">Open the quotation PDF preview</a>.</p>
+      <p>Your browser cannot display the PDF. <a href="{% url 'quote_pdf_download' quote.id %}">Open the quotation PDF preview</a>.</p>
     </iframe>
   </div>
 </div>

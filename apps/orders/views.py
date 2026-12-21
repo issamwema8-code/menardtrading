@@ -5,8 +5,10 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 from django.shortcuts import render, get_object_or_404, redirect
-from django.http import JsonResponse, HttpResponse
+from django.http import JsonResponse, HttpResponse, HttpResponseServerError
 from django.views import View
+from django.utils.decorators import method_decorator
+from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.contrib import messages
 from django.conf import settings
 from apps.accounts.permissions import PermissionRequiredMixin
@@ -148,6 +150,7 @@ class PurchaseOrderPreviewView(PermissionRequiredMixin, View):
         })
 
 
+@method_decorator(xframe_options_sameorigin, name='dispatch')
 class PurchaseOrderPDFDownloadView(PermissionRequiredMixin, View):
     """
     Renders and streams the official PDF document for a Purchase Order with company details and branding.
@@ -157,7 +160,10 @@ class PurchaseOrderPDFDownloadView(PermissionRequiredMixin, View):
     def get(self, request, pk):
         po = get_object_or_404(PurchaseOrder, pk=pk)
         pdf_bytes = generate_outgoing_po_pdf(po)
-        response = HttpResponse(pdf_bytes or (po.po_file.read() if po.po_file else b""), content_type='application/pdf')
+        if not pdf_bytes:
+            logger.error("PDF generation failed for purchase order %s", po.po_number)
+            return HttpResponseServerError('Unable to generate the purchase order PDF.')
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'inline; filename="{po.po_number}.pdf"'
         return response
 

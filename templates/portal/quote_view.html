@@ -35,7 +35,7 @@
         <span class="text-base font-bold text-[#dca048] font-mono">N$ {{ quote.total_amount|money }}</span>
       </div>
 
-      <a href="{% url 'quote_pdf_download' quote.id %}" target="_blank" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl transition border border-slate-700">
+      <a href="{% url 'quote_portal_pdf' quote.approval_token %}" target="_blank" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl transition border border-slate-700">
         <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
         Download PDF
       </a>
@@ -61,11 +61,15 @@
     </div>
   </div>
 
-  <!-- A4 Document Canvas Container (Canonical Application Layout) -->
-  <div class="overflow-x-auto py-6 flex justify-center bg-slate-200/60 rounded-2xl border border-slate-300/80 p-2 sm:p-6">
-    <div class="bg-white rounded-lg shadow-2xl border border-slate-300 w-full max-w-[210mm] min-h-[297mm] p-[16mm_18mm] box-border text-[#1e293b] font-sans flex flex-col justify-between">
-      {% include 'pdfs/quotation_pdf.html' %}
-    </div>
+  <div class="overflow-hidden bg-slate-200/60 rounded-2xl border border-slate-300/80 p-2 sm:p-4">
+    <iframe
+      src="{% url 'quote_portal_pdf' quote.approval_token %}"
+      title="Quotation {{ quote.quote_number }} PDF preview"
+      class="w-full bg-white rounded-lg shadow-2xl"
+      style="height: 80vh; min-height: 650px;"
+    >
+      <p>Your browser cannot display the PDF. <a href="{% url 'quote_portal_pdf' quote.approval_token %}">Open the quotation PDF preview</a>.</p>
+    </iframe>
   </div>
 </div>
 

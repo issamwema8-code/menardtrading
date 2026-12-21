@@ -1,9 +1,12 @@
 import csv
+import logging
 from decimal import Decimal
 from datetime import date, timedelta
 from django.shortcuts import render, redirect, get_object_or_404
 from django.views import View
-from django.http import HttpResponse, JsonResponse
+from django.utils.decorators import method_decorator
+from django.views.decorators.clickjacking import xframe_options_sameorigin
+from django.http import HttpResponse, HttpResponseServerError, JsonResponse
 from django.contrib import messages
 from django.utils import timezone
 from django.db.models import Sum, Q
@@ -15,6 +18,7 @@ from apps.billing.models import Invoice, PaymentReceipt
 from apps.orders.models import PurchaseOrder
 from apps.quotes.models import Quotation
 from apps.logistics.models import LogisticsJob
+from apps.billing.pdf_services import render_html_to_pdf_bytes
 from .models import ExpenseCategory, Vendor, Expense, SupplierBill, SupplierBillPayment
 from .services import (
     get_ar_summary,
@@ -28,6 +32,8 @@ from .services import (
     get_financial_analytics,
     parse_date_range,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================
@@ -550,6 +556,7 @@ class CustomerStatementDetailView(PermissionRequiredMixin, View):
         })
 
 
+@method_decorator(xframe_options_sameorigin, name='dispatch')
 class CustomerStatementPDFDownloadView(PermissionRequiredMixin, View):
     required_permissions = ('accounts.statements.view',)
 
@@ -561,13 +568,21 @@ class CustomerStatementPDFDownloadView(PermissionRequiredMixin, View):
 
         statement = get_customer_statement(customer, start_date=start_date, end_date=end_date)
 
-        # PDF rendering using HTML template
-        return render(request, 'accounting/statement_pdf.html', {
+        pdf_bytes = render_html_to_pdf_bytes('accounting/statement_pdf.html', {
             'statement': statement,
             'customer': customer,
             'start_date': start_date,
             'end_date': end_date,
         })
+        if not pdf_bytes:
+            logger.error("PDF generation failed for customer statement %s", customer.pk)
+            return HttpResponseServerError('Unable to generate the customer statement PDF.')
+
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
+        response['Content-Disposition'] = (
+            f'inline; filename="statement-{customer.pk}-{start_date:%Y%m%d}-{end_date:%Y%m%d}.pdf"'
+        )
+        return response
 
 
 # ============================================================

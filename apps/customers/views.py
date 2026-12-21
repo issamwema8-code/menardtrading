@@ -47,7 +47,6 @@ class CustomersListView(PermissionRequiredMixin, View):
         if terms_filter and terms_filter != 'ALL':
             customers_qs = customers_qs.filter(payment_terms=terms_filter)
 
-        payment_terms = PaymentTermOption.get_all_terms()
         active_count = Customer.objects.filter(is_active=True).count()
         archived_count = Customer.objects.filter(is_active=False).count()
 
@@ -66,7 +65,6 @@ class CustomersListView(PermissionRequiredMixin, View):
             'show_archived': show_archived,
             'active_count': active_count,
             'archived_count': archived_count,
-            'global_payment_terms': payment_terms,
         }
         return render(request, 'customers/customers_list.html', context)
 

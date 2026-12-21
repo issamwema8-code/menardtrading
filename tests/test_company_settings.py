@@ -194,20 +194,25 @@ class CompanySettingsTestCase(TestCase):
         inv_url = reverse('invoice_preview', kwargs={'pk': self.invoice.id})
         response = self.client.get(inv_url)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'MENARD EXPEDITED FREIGHT CC')
-        self.assertContains(response, 'SWIFT RELIABLE TRANSIT')
-        self.assertContains(response, 'VAT-77889900')
-        self.assertContains(response, 'Nedbank Namibia')
-        # Customer details must come from customer record
-        self.assertContains(response, 'Namibia Mining Logistics Ltd')
-        self.assertContains(response, 'NA-44556677-V99')
+        invoice_pdf_url = reverse('invoice_pdf_download', kwargs={'pk': self.invoice.id})
+        self.assertContains(response, invoice_pdf_url)
+        invoice_pdf_response = self.client.get(invoice_pdf_url)
+        invoice_pdf_text = '\n'.join(
+            page.extract_text() or ''
+            for page in PdfReader(BytesIO(invoice_pdf_response.content)).pages
+        )
+        self.assertIn('MENARD EXPEDITED FREIGHT CC', invoice_pdf_text)
+        self.assertIn('SWIFT RELIABLE TRANSIT', invoice_pdf_text)
+        self.assertIn('VAT-77889900', invoice_pdf_text)
+        self.assertIn('Nedbank Namibia', invoice_pdf_text)
+        self.assertIn('Namibia Mining Logistics Ltd', invoice_pdf_text)
+        self.assertIn('NA-44556677-V99', invoice_pdf_text)
 
         # 2. Quotation Preview
         quote_url = reverse('quote_preview', kwargs={'pk': self.quote.id})
         response = self.client.get(quote_url)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, reverse('quote_pdf_preview', kwargs={'pk': self.quote.id}))
-        quote_pdf_response = self.client.get(reverse('quote_pdf_preview', kwargs={'pk': self.quote.id}))
+        quote_pdf_response = self.client.get(reverse('quote_pdf_download', kwargs={'pk': self.quote.id}))
         self.assertEqual(quote_pdf_response.status_code, 200)
         quote_pdf_text = '\n'.join(
             page.extract_text() or ''
@@ -221,9 +226,16 @@ class CompanySettingsTestCase(TestCase):
         rcp_url = reverse('receipt_preview', kwargs={'pk': self.receipt.id})
         response = self.client.get(rcp_url)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'MENARD EXPEDITED FREIGHT CC')
-        self.assertContains(response, 'SWIFT RELIABLE TRANSIT')
-        self.assertContains(response, 'Namibia Mining Logistics Ltd')
+        receipt_pdf_url = reverse('receipt_pdf_download', kwargs={'pk': self.receipt.id})
+        self.assertContains(response, receipt_pdf_url)
+        receipt_pdf_response = self.client.get(receipt_pdf_url)
+        receipt_pdf_text = '\n'.join(
+            page.extract_text() or ''
+            for page in PdfReader(BytesIO(receipt_pdf_response.content)).pages
+        )
+        self.assertIn('MENARD EXPEDITED FREIGHT CC', receipt_pdf_text)
+        self.assertIn('SWIFT RELIABLE TRANSIT', receipt_pdf_text)
+        self.assertIn('Namibia Mining Logistics Ltd', receipt_pdf_text)
 
         # 4. Direct PDF generation
         inv_pdf = generate_invoice_pdf(self.invoice)

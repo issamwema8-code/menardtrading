@@ -45,11 +45,11 @@ from apps.customers.views import (
 )
 from apps.quotes.views import (
     CustomerQuotePortalView,
+    CustomerQuotePDFView,
     CustomerApproveQuoteView,
     SendQuoteEmailView,
     CreateQuotationView,
     QuotationPreviewView,
-    QuotationPDFPreviewView,
     QuotationDataAPIView,
     UpdateQuotationView,
     DeleteQuotationView,
@@ -162,10 +162,10 @@ urlpatterns = [
     path('quotes/<int:pk>/edit/', UpdateQuotationView.as_view(), name='update_quotation'),
     path('quotes/<int:pk>/delete/', DeleteQuotationView.as_view(), name='delete_quotation'),
     path('quotes/<int:pk>/preview/', QuotationPreviewView.as_view(), name='quote_preview'),
-    path('quotes/<int:pk>/pdf/preview/', QuotationPDFPreviewView.as_view(), name='quote_pdf_preview'),
     path('quotes/<int:pk>/send/', SendQuoteEmailView.as_view(), name='send_quote_email'),
     path('quotes/<int:pk>/pdf/', QuotationPDFDownloadView.as_view(), name='quote_pdf_download'),
     path('portal/quotes/<uuid:token>/', CustomerQuotePortalView.as_view(), name='quote_portal'),
+    path('portal/quotes/<uuid:token>/pdf/', CustomerQuotePDFView.as_view(), name='quote_portal_pdf'),
     path('portal/quotes/<uuid:token>/approve/', CustomerApproveQuoteView.as_view(), name='quote_approve'),
 
     # 4. Logistics & Fleet Page & Actions

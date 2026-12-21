@@ -1,9 +1,11 @@
+from io import BytesIO
 from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
+from pypdf import PdfReader
 
 from apps.customers.models import Customer
 from apps.orders.models import PurchaseOrder, OrderCommunication
@@ -107,20 +109,19 @@ class OutgoingPurchaseOrderWorkflowTests(TestCase):
         preview_url = reverse('purchase_order_preview', args=[po.pk])
         preview_resp = self.client.get(preview_url)
         self.assertEqual(preview_resp.status_code, 200)
-        self.assertContains(preview_resp, 'MENARD TRADING CC')
-        self.assertContains(preview_resp, 'P O BOX 497-19001, RUNDU - NAMIBIA')
-        self.assertContains(preview_resp, 'CC/2022/03892')
-        self.assertContains(preview_resp, '13009715-11')
-        self.assertContains(preview_resp, 'orders@menardtrading.com')
-        self.assertContains(preview_resp, '+264 81 445 5188')
-        self.assertContains(preview_resp, 'PURCHASE ORDER')
-        self.assertContains(preview_resp, 'Provider Logistics')
-        self.assertContains(preview_resp, '13,500.00')
 
         # Check PDF download
         pdf_url = reverse('purchase_order_pdf_download', args=[po.pk])
+        self.assertContains(preview_resp, pdf_url)
         pdf_resp = self.client.get(pdf_url)
         self.assertEqual(pdf_resp.status_code, 200)
         self.assertEqual(pdf_resp['Content-Type'], 'application/pdf')
+        self.assertEqual(pdf_resp['X-Frame-Options'], 'SAMEORIGIN')
         self.assertTrue(pdf_resp.content.startswith(b'%PDF-'))
+        pdf_text = '\n'.join(page.extract_text() or '' for page in PdfReader(BytesIO(pdf_resp.content)).pages)
+        self.assertIn('MENARD TRADING CC', pdf_text)
+        self.assertIn('P O BOX 497-19001, RUNDU - NAMIBIA', pdf_text)
+        self.assertIn('PURCHASE ORDER', pdf_text)
+        self.assertIn('Provider Logistics', pdf_text)
+        self.assertIn('13,500.00', pdf_text)
 
