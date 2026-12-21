@@ -197,17 +197,26 @@ class DocumentDesignSystemTestCase(TestCase):
 
     def _assert_quotation_footer_at_page_bottom(self, pdf_bytes):
         with pdfplumber.open(BytesIO(pdf_bytes)) as document:
-            for page in document.pages:
-                footer_words = [
-                    word for word in page.extract_words()
-                    if word['text'] == 'Developed'
-                ]
-                self.assertTrue(footer_words, 'The branded footer should appear on every page.')
-                self.assertGreater(
-                    footer_words[0]['top'],
-                    page.height - 60,
-                    'The branded footer should be positioned at the bottom of every page.'
+            for page in document.pages[:-1]:
+                self.assertNotIn(
+                    'Developed by CoSMOS AI Labs',
+                    page.extract_text() or '',
+                    'The quotation footer should appear only on the final page.'
                 )
+
+            last_page = document.pages[-1]
+            footer_text = last_page.extract_text() or ''
+            footer_words = [
+                word for word in last_page.extract_words()
+                if word['text'] == 'Developed'
+            ]
+            self.assertIn('Developed by CoSMOS AI Labs', footer_text)
+            self.assertTrue(footer_words, 'The branded footer should appear on the final page.')
+            self.assertGreater(
+                footer_words[0]['top'],
+                last_page.height - 60,
+                'The branded footer should be positioned at the bottom of the final page.'
+            )
 
     def test_single_page_quotation_footer_stays_at_page_bottom(self):
         pdf_bytes = generate_quotation_pdf(self.quote)
@@ -311,7 +320,6 @@ class DocumentDesignSystemTestCase(TestCase):
 
         templates = [
             ('pdfs/invoice_pdf.html', {'branding': branding, 'company': branding, 'invoice': self.invoice}),
-            ('pdfs/quotation_pdf.html', {'branding': branding, 'company': branding, 'quote': self.quote}),
             ('pdfs/receipt_pdf.html', {'branding': branding, 'company': branding, 'receipt': self.receipt}),
             ('pdfs/outgoing_purchase_order.html', {'branding': branding, 'company': branding, 'po': self.po}),
             ('accounting/statement_pdf.html', {
